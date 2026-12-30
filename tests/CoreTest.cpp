@@ -2,6 +2,7 @@
 // 실패하면 어떤 항목인지 출력하고 종료 코드 1을 돌려준다.
 
 #include "../src/core/Document.h"
+#include "../src/core/FolderCompare.h"
 
 #include <cstdio>
 #include <random>
@@ -299,9 +300,67 @@ static void TestLargeBlock()
     Check(rows.size() == 6000, "large block aligned");
 }
 
+// 주석을 무시하면 주석만 적힌 줄의 추가와 삭제도 차이로 세지 않아야 한다
+static void TestIgnoredLines()
+{
+    std::vector<std::wstring> left = { L"int a;", L"// old", L"int b;", L"/* x", L"y */", L"int c;" };
+    std::vector<std::wstring> right = { L"int a; // new", L"int b;", L"", L"int c;", L"// tail" };
+    DiffOptions options;
+    CDiffEngine engine;
+
+    options.ignoreComment = true;
+    for (const DiffRow& row : engine.Compare(left, right, options))
+    {
+        Check(row.kind == ROW_SAME || row.kind == ROW_MINOR, "comment only lines");
+    }
+
+    // 코드가 섞인 줄은 그대로 차이로 남아야 한다
+    right.push_back(L"int d; // d");
+    Check(engine.Compare(left, right, options).back().kind == ROW_ADDED, "code line stays");
+}
+
+static void TestFolderCompare()
+{
+    wchar_t temp[MAX_PATH] = {};
+    GetTempPathW(MAX_PATH, temp);
+
+    std::wstring roots[SIDE_COUNT] = { std::wstring(temp) + L"am_left", std::wstring(temp) + L"am_right" };
+    for (const std::wstring& root : roots)
+    {
+        CreateDirectoryW(root.c_str(), nullptr);
+        CreateDirectoryW((root + L"\\sub").c_str(), nullptr);
+        CreateDirectoryW((root + L"\\Debug").c_str(), nullptr);
+        WriteBytes(root + L"\\same.txt", "abc");
+        WriteBytes(root + L"\\Debug\\x.txt", "abc");
+    }
+    WriteBytes(roots[SIDE_LEFT] + L"\\sub\\Edit.txt", "abc");
+    WriteBytes(roots[SIDE_RIGHT] + L"\\sub\\edit.txt", "abd");
+    WriteBytes(roots[SIDE_LEFT] + L"\\only.txt", "a");
+
+    CFolderCompare compare;
+    compare.Start(roots[SIDE_LEFT], roots[SIDE_RIGHT], true, nullptr, WM_NULL);
+    while (compare.IsRunning())
+    {
+        Sleep(5);
+    }
+    compare.Update();
+
+    const std::vector<FolderEntry>& entries = compare.GetEntries();
+    Check(entries.size() == 4, "folder count");
+    if (entries.size() == 4)
+    {
+        Check(entries[0].isFolder && entries[0].state == FOLDER_DIFFERENT, "folder state");
+        Check(entries[1].state == FOLDER_DIFFERENT && entries[1].parent == 0, "same size, different content");
+        Check(entries[2].state == FOLDER_LEFT_ONLY, "left only");
+        Check(entries[3].state == FOLDER_SAME, "same file");
+    }
+}
+
 int main()
 {
     TestRoundTrip();
+    TestIgnoredLines();
+    TestFolderCompare();
     TestRandomDiff();
     TestAlignment();
     TestOptions();

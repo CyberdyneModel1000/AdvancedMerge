@@ -36,6 +36,9 @@ public:
     // 색이나 글꼴이 바뀌었을 때 저장해 둔 글자 배치를 버린다
     void ClearCache();
 
+    // 확대 비율이 바뀐 뒤 부른다. ratio 는 새 줄 높이를 옛 줄 높이로 나눈 값이다.
+    void OnZoom(float ratio);
+
     void GoToNext();
     void GoToPrevious();
     int GetCurrentHunk() const;
@@ -86,6 +89,9 @@ private:
     void BuildCommentStates();
     void LimitScroll();
     float GetViewHeight() const;
+    float GetDetailHeight() const;
+    float GetNumberWidth() const;
+    float GetSymbolWidth() const;
     float GetMaxScroll() const;
     float GetMaxSideScroll() const;
     D2D1_RECT_F GetPaneRect(Side side) const;

@@ -5,9 +5,16 @@
 #include <windows.h>
 #include <shlobj.h>
 
-// 별표는 모든 확장자의 파일을 뜻한다
-static const wchar_t KEY_SELECT[] = L"Software\\Classes\\*\\shell\\AdvancedMerge.Select";
-static const wchar_t KEY_COMPARE[] = L"Software\\Classes\\*\\shell\\AdvancedMerge.Compare";
+// 우클릭한 대상의 종류. 별표는 모든 확장자의 파일을 뜻한다.
+enum ShellTarget
+{
+    SHELL_FILE,
+    SHELL_FOLDER,
+    SHELL_TARGET_COUNT
+};
+
+static const wchar_t* const KEY_SELECT[SHELL_TARGET_COUNT] = { L"Software\\Classes\\*\\shell\\AdvancedMerge.Select", L"Software\\Classes\\Directory\\shell\\AdvancedMerge.Select" };
+static const wchar_t* const KEY_COMPARE[SHELL_TARGET_COUNT] = { L"Software\\Classes\\*\\shell\\AdvancedMerge.Compare", L"Software\\Classes\\Directory\\shell\\AdvancedMerge.Compare" };
 static const wchar_t KEY_STATE[] = L"Software\\AdvancedMerge\\Shell";
 static const wchar_t VALUE_FIRST[] = L"First";
 
@@ -79,7 +86,15 @@ static void NotifyExplorer()
 
 bool RegisterShellMenu()
 {
-    bool ok = WriteMenu(KEY_SELECT, L"Compare Select", L"--shell-select");
+    bool ok = true;
+
+    for (const wchar_t* key : KEY_SELECT)
+    {
+        if (!WriteMenu(key, L"Compare Select", L"--shell-select"))
+        {
+            ok = false;
+        }
+    }
 
     NotifyExplorer();
     return ok;
@@ -87,15 +102,18 @@ bool RegisterShellMenu()
 
 void UnregisterShellMenu()
 {
-    RegDeleteTreeW(HKEY_CURRENT_USER, KEY_SELECT);
-    RegDeleteTreeW(HKEY_CURRENT_USER, KEY_COMPARE);
+    for (int i = SHELL_FILE; i < SHELL_TARGET_COUNT; ++i)
+    {
+        RegDeleteTreeW(HKEY_CURRENT_USER, KEY_SELECT[i]);
+        RegDeleteTreeW(HKEY_CURRENT_USER, KEY_COMPARE[i]);
+    }
     RegDeleteTreeW(HKEY_CURRENT_USER, KEY_STATE);
     NotifyExplorer();
 }
 
 bool IsShellMenuRegistered()
 {
-    return !ReadText(KEY_SELECT, L"MUIVerb").empty();
+    return !ReadText(KEY_SELECT[SHELL_FILE], L"MUIVerb").empty();
 }
 
 bool SelectForCompare(const std::wstring& path)
@@ -123,7 +141,19 @@ bool SelectForCompare(const std::wstring& path)
     {
         return false;
     }
-    return WriteMenu(KEY_COMPARE, L"Compare with '" + shown + L"'", L"--shell-compare");
+
+    // 파일은 파일끼리, 폴더는 폴더끼리만 비교할 수 있으므로 고른 종류에만 두 번째 메뉴를 만든다
+    ShellTarget target = SHELL_FILE;
+    DWORD attributes = GetFileAttributesW(path.c_str());
+    if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0)
+    {
+        target = SHELL_FOLDER;
+    }
+    for (const wchar_t* key : KEY_COMPARE)
+    {
+        RegDeleteTreeW(HKEY_CURRENT_USER, key);
+    }
+    return WriteMenu(KEY_COMPARE[target], L"Compare with '" + shown + L"'", L"--shell-compare");
 }
 
 std::wstring TakeSelected()
@@ -131,6 +161,9 @@ std::wstring TakeSelected()
     std::wstring path = ReadText(KEY_STATE, VALUE_FIRST);
 
     RegDeleteTreeW(HKEY_CURRENT_USER, KEY_STATE);
-    RegDeleteTreeW(HKEY_CURRENT_USER, KEY_COMPARE);
+    for (const wchar_t* key : KEY_COMPARE)
+    {
+        RegDeleteTreeW(HKEY_CURRENT_USER, key);
+    }
     return path;
 }

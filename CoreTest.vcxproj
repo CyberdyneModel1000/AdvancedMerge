@@ -65,6 +65,7 @@
     <ClCompile Include="src\core\TextFile.cpp" />
     <ClCompile Include="src\core\DiffEngine.cpp" />
     <ClCompile Include="src\core\Document.cpp" />
+    <ClCompile Include="src\core\FolderCompare.cpp" />
     <ClCompile Include="tests\CoreTest.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -72,6 +73,7 @@
     <ClInclude Include="src\core\TextFile.h" />
     <ClInclude Include="src\core\DiffEngine.h" />
     <ClInclude Include="src\core\Document.h" />
+    <ClInclude Include="src\core\FolderCompare.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

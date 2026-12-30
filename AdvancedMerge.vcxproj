@@ -65,8 +65,10 @@
     <ClCompile Include="src\core\TextFile.cpp" />
     <ClCompile Include="src\core\DiffEngine.cpp" />
     <ClCompile Include="src\core\Document.cpp" />
+    <ClCompile Include="src\core\FolderCompare.cpp" />
     <ClCompile Include="src\view\Canvas.cpp" />
     <ClCompile Include="src\view\CompareView.cpp" />
+    <ClCompile Include="src\view\FolderView.cpp" />
     <ClCompile Include="src\view\Theme.cpp" />
     <ClCompile Include="src\app\Main.cpp" />
     <ClCompile Include="src\app\MainWindow.cpp" />
@@ -79,8 +81,10 @@
     <ClInclude Include="src\core\TextFile.h" />
     <ClInclude Include="src\core\DiffEngine.h" />
     <ClInclude Include="src\core\Document.h" />
+    <ClInclude Include="src\core\FolderCompare.h" />
     <ClInclude Include="src\view\Canvas.h" />
     <ClInclude Include="src\view\CompareView.h" />
+    <ClInclude Include="src\view\FolderView.h" />
     <ClInclude Include="src\view\Theme.h" />
     <ClInclude Include="src\app\MainWindow.h" />
     <ClInclude Include="src\app\Settings.h" />

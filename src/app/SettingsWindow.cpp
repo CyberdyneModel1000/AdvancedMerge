@@ -16,6 +16,7 @@ enum ControlId
     ID_THEME = 100,
     ID_STYLE_NORMAL,
     ID_STYLE_RIBBON,
+    ID_FONT,
     ID_SHELL,
     ID_RESET,
 
@@ -70,6 +71,38 @@ private:
     bool m_filling = false;
 };
 
+// 설치된 고정폭 글꼴의 이름을 목록 상자에 넣는다
+static int CALLBACK AddFontName(const LOGFONTW* font, const TEXTMETRICW*, DWORD, LPARAM param)
+{
+    HWND combo = reinterpret_cast<HWND>(param);
+    bool isFixed = (font->lfPitchAndFamily & 3) == FIXED_PITCH;
+
+    // @ 로 시작하는 이름은 세로쓰기용이다. 같은 글꼴이 언어마다 되풀이해 나오므로 중복도 거른다.
+    if (isFixed && font->lfFaceName[0] != L'@' && ComboBox_FindStringExact(combo, -1, font->lfFaceName) == CB_ERR)
+    {
+        ComboBox_AddString(combo, font->lfFaceName);
+    }
+    return 1;
+}
+
+static void FillFonts(HWND combo, const std::wstring& current)
+{
+    LOGFONTW filter = {};
+    HDC dc = GetDC(combo);
+
+    filter.lfCharSet = DEFAULT_CHARSET;
+    EnumFontFamiliesExW(dc, &filter, AddFontName, reinterpret_cast<LPARAM>(combo), 0);
+    ReleaseDC(combo, dc);
+
+    ComboBox_InsertString(combo, 0, L"자동");
+    int index = ComboBox_FindStringExact(combo, -1, current.c_str());
+    if (current.empty() || index == CB_ERR)
+    {
+        index = 0;
+    }
+    ComboBox_SetCurSel(combo, index);
+}
+
 int CSettingsWindow::Scale(int value) const
 {
     return MulDiv(value, GetDpiForWindow(m_owner), 96);
@@ -104,11 +137,15 @@ void CSettingsWindow::CreateControls()
     }
     ComboBox_SetCurSel(combo, m_settings.themeIndex);
 
-    AddControl(L"STATIC", L"줄 배경", 0, 124, 108, 100, 20, -1);
-    AddControl(L"STATIC", L"글자 강조", 0, 264, 108, 100, 20, -1);
+    AddControl(L"STATIC", L"글꼴", 0, 24, 100, 90, 22, -1);
+    HWND fonts = AddControl(L"COMBOBOX", L"", CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP, 124, 96, 220, 320, ID_FONT);
+    FillFonts(fonts, m_settings.codeFont);
+
+    AddControl(L"STATIC", L"줄 배경", 0, 124, 144, 100, 20, -1);
+    AddControl(L"STATIC", L"글자 강조", 0, 264, 144, 100, 20, -1);
     for (int i = 0; i < DIFF_COLOR_COUNT; ++i)
     {
-        int y = 132 + i * 36;
+        int y = 168 + i * 36;
 
         AddControl(L"STATIC", COLOR_NAMES[i], 0, 24, y + 4, 90, 22, -1);
         for (int part = COLOR_PART_LINE; part < COLOR_PART_COUNT; ++part)
@@ -122,10 +159,10 @@ void CSettingsWindow::CreateControls()
         }
     }
 
-    AddControl(L"BUTTON", L"이 테마의 색을 기본값으로", BS_PUSHBUTTON | WS_TABSTOP, 124, 284, 200, 28, ID_RESET);
-    AddControl(L"BUTTON", L"탐색기 우클릭 메뉴에 표시", BS_AUTOCHECKBOX | WS_TABSTOP, 24, 332, 300, 24, ID_SHELL);
-    AddControl(L"BUTTON", L"확인", BS_DEFPUSHBUTTON | WS_TABSTOP, 200, 376, 86, 30, IDOK);
-    AddControl(L"BUTTON", L"취소", BS_PUSHBUTTON | WS_TABSTOP, 294, 376, 86, 30, IDCANCEL);
+    AddControl(L"BUTTON", L"이 테마의 색을 기본값으로", BS_PUSHBUTTON | WS_TABSTOP, 124, 320, 200, 28, ID_RESET);
+    AddControl(L"BUTTON", L"탐색기 우클릭 메뉴에 표시", BS_AUTOCHECKBOX | WS_TABSTOP, 24, 368, 300, 24, ID_SHELL);
+    AddControl(L"BUTTON", L"확인", BS_DEFPUSHBUTTON | WS_TABSTOP, 200, 412, 86, 30, IDOK);
+    AddControl(L"BUTTON", L"취소", BS_PUSHBUTTON | WS_TABSTOP, 294, 412, 86, 30, IDCANCEL);
 
     int styleId = ID_STYLE_NORMAL;
     if (m_settings.style == STYLE_RIBBON)
@@ -254,6 +291,23 @@ void CSettingsWindow::OnCommand(int id, int code)
         }
         break;
 
+    case ID_FONT:
+        if (code == CBN_SELCHANGE)
+        {
+            HWND combo = GetDlgItem(m_window, ID_FONT);
+            int index = ComboBox_GetCurSel(combo);
+            wchar_t name[LF_FACESIZE] = {};
+
+            // 맨 위의 "자동" 은 이름을 비워 저장한다
+            if (index > 0 && ComboBox_GetLBTextLen(combo, index) < LF_FACESIZE)
+            {
+                ComboBox_GetLBText(combo, index, name);
+            }
+            m_settings.codeFont = name;
+            Preview();
+        }
+        break;
+
     case ID_STYLE_NORMAL:
         m_settings.style = STYLE_NORMAL;
         Preview();
@@ -357,7 +411,7 @@ bool CSettingsWindow::Run()
     RegisterClassW(&wc);
 
     DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
-    RECT size = { 0, 0, Scale(404), Scale(426) };
+    RECT size = { 0, 0, Scale(404), Scale(462) };
     RECT owner = {};
     AdjustWindowRectEx(&size, style, FALSE, 0);
     GetWindowRect(m_owner, &owner);

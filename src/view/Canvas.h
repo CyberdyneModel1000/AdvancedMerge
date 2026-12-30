@@ -93,6 +93,9 @@ public:
     bool Create(HWND window);
     void Resize();
 
+    // 코드 글꼴을 바꾼다. 이름이 비었거나 설치되어 있지 않으면 자동으로 고른다.
+    void SetCodeFont(const std::wstring& name);
+
     // 그리기를 시작한다. 그래픽 장치를 쓸 수 없으면 false 를 돌려준다.
     bool Begin();
 

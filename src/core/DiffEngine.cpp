@@ -22,6 +22,23 @@ static const int MAX_DEPTH = 64;
 // 줄 안의 단어 비교에서 한쪽 단어 수의 한도. 넘으면 앞뒤 공통 부분만 빼고 전부 다르다고 본다.
 static const size_t MAX_WORDS = 600;
 
+// 한쪽에만 있는 줄이라도 무시할 내용뿐이면 차이로 치지 않는다.
+// 주석 무시에서는 주석만 적힌 줄이, 공백 무시에서는 빈 줄이 여기에 해당한다.
+static bool IsIgnoredLine(const std::wstring& text, const std::wstring& key, const DiffOptions& options)
+{
+    if (key.find_first_not_of(L" \t") != std::wstring::npos)
+    {
+        return false;
+    }
+    if (options.ignoreSpace)
+    {
+        return true;
+    }
+
+    // 주석을 지워서 비게 된 줄만 무시한다. 원래 빈 줄이면 공백 규칙이 정할 일이다.
+    return options.ignoreComment && text.find_first_not_of(L" \t") != std::wstring::npos;
+}
+
 std::vector<DiffRow> CDiffEngine::Compare(const std::vector<std::wstring>& left, const std::vector<std::wstring>& right, const DiffOptions& options)
 {
     std::vector<std::wstring> keys[SIDE_COUNT];
@@ -65,6 +82,10 @@ std::vector<DiffRow> CDiffEngine::Compare(const std::vector<std::wstring>& left,
             DiffRow row;
             row.kind = ROW_REMOVED;
             row.line[SIDE_LEFT] = nextLeft;
+            if (IsIgnoredLine(left[nextLeft], keys[SIDE_LEFT][nextLeft], options))
+            {
+                row.kind = ROW_MINOR;
+            }
             rows.push_back(row);
             ++nextLeft;
         }
@@ -73,6 +94,10 @@ std::vector<DiffRow> CDiffEngine::Compare(const std::vector<std::wstring>& left,
             DiffRow row;
             row.kind = ROW_ADDED;
             row.line[SIDE_RIGHT] = nextRight;
+            if (IsIgnoredLine(right[nextRight], keys[SIDE_RIGHT][nextRight], options))
+            {
+                row.kind = ROW_MINOR;
+            }
             rows.push_back(row);
             ++nextRight;
         }

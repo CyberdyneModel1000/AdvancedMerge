@@ -10,6 +10,15 @@ enum SyntaxKind
 {
     SYNTAX_TEXT,
     SYNTAX_KEYWORD,
+
+    // if, for, return 처럼 흐름을 바꾸는 예약어
+    SYNTAX_CONTROL,
+    SYNTAX_TYPE,
+    SYNTAX_FUNCTION,
+
+    // #include, #define 같은 전처리문
+    SYNTAX_PREPROCESSOR,
+    SYNTAX_MACRO,
     SYNTAX_STRING,
     SYNTAX_COMMENT,
     SYNTAX_NUMBER

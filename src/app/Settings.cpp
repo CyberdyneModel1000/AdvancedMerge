@@ -4,6 +4,7 @@
 
 #include <shlobj.h>
 
+#include <cmath>
 #include <cwchar>
 
 static const wchar_t SECTION_VIEW[] = L"View";
@@ -14,6 +15,17 @@ static const wchar_t* const COLOR_KEYS[DIFF_COLOR_COUNT] = { L"Added", L"Removed
 const Theme& Settings::GetTheme() const
 {
     return themes[themeIndex];
+}
+
+float Settings::GetFontSize() const
+{
+    return GetTheme().fontSize * zoom / 100.0f;
+}
+
+float Settings::GetLineHeight() const
+{
+    // 줄 높이가 정수가 아니면 줄 사이에 가는 틈이 보인다
+    return std::round(GetTheme().lineHeight * zoom / 100.0f);
 }
 
 static std::wstring GetSettingsPath()
@@ -93,9 +105,27 @@ void LoadSettings(Settings& settings)
     settings.themes = GetThemes();
     settings.style = static_cast<CompareStyle>(ReadInt(path, SECTION_VIEW, L"Style", STYLE_NORMAL, STYLE_NORMAL, STYLE_RIBBON));
     settings.viewMode = static_cast<ViewMode>(ReadInt(path, SECTION_VIEW, L"Mode", VIEW_ALL, VIEW_ALL, VIEW_DIFF_CONTEXT));
-    settings.themeIndex = ReadInt(path, SECTION_VIEW, L"Theme", 0, 0, themeCount - 1);
-    settings.windowWidth = ReadInt(path, SECTION_VIEW, L"Width", 1280, 480, 10000);
-    settings.windowHeight = ReadInt(path, SECTION_VIEW, L"Height", 800, 320, 10000);
+
+    // 테마는 순서가 바뀌어도 그대로 남도록 번호가 아니라 이름으로 기억한다
+    wchar_t themeName[64] = {};
+    GetPrivateProfileStringW(SECTION_VIEW, L"ThemeName", L"", themeName, 64, path.c_str());
+    settings.themeIndex = 0;
+    for (int i = 0; i < themeCount; ++i)
+    {
+        if (settings.themes[i].name == themeName)
+        {
+            settings.themeIndex = i;
+        }
+    }
+
+    settings.windowWidth = ReadInt(path, SECTION_VIEW, L"Width", 0, 480, 10000);
+    settings.windowHeight = ReadInt(path, SECTION_VIEW, L"Height", 0, 320, 10000);
+    settings.zoom = ReadInt(path, SECTION_VIEW, L"Zoom", 100, MIN_ZOOM, MAX_ZOOM);
+    settings.skipBuildFiles = ReadInt(path, SECTION_RULE, L"SkipBuildFiles", 1, 0, 1) == 1;
+
+    wchar_t font[LF_FACESIZE] = {};
+    GetPrivateProfileStringW(SECTION_VIEW, L"Font", L"", font, LF_FACESIZE, path.c_str());
+    settings.codeFont = font;
     settings.maximized = ReadBool(path, SECTION_VIEW, L"Maximized");
     settings.options.ignoreSpace = ReadBool(path, SECTION_RULE, L"IgnoreSpace");
     settings.options.ignoreCase = ReadBool(path, SECTION_RULE, L"IgnoreCase");
@@ -132,7 +162,10 @@ void SaveSettings(const Settings& settings)
 
     WriteInt(path, SECTION_VIEW, L"Style", settings.style);
     WriteInt(path, SECTION_VIEW, L"Mode", settings.viewMode);
-    WriteInt(path, SECTION_VIEW, L"Theme", settings.themeIndex);
+    WritePrivateProfileStringW(SECTION_VIEW, L"ThemeName", settings.GetTheme().name.c_str(), path.c_str());
+    WriteInt(path, SECTION_VIEW, L"Zoom", settings.zoom);
+    WriteInt(path, SECTION_RULE, L"SkipBuildFiles", static_cast<int>(settings.skipBuildFiles));
+    WritePrivateProfileStringW(SECTION_VIEW, L"Font", settings.codeFont.c_str(), path.c_str());
     WriteInt(path, SECTION_VIEW, L"Width", settings.windowWidth);
     WriteInt(path, SECTION_VIEW, L"Height", settings.windowHeight);
     WriteInt(path, SECTION_VIEW, L"Maximized", static_cast<int>(settings.maximized));

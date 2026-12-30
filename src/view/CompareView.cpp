@@ -14,11 +14,8 @@
 static const float MAP_WIDTH = 26.0f;
 static const float MIDDLE_NORMAL = 48.0f;
 static const float MIDDLE_RIBBON = 96.0f;
-static const float DETAIL_HEIGHT = 64.0f;
 static const float SIDE_SCROLL_HEIGHT = 12.0f;
-static const float NUMBER_WIDTH = 48.0f;
-static const float SYMBOL_WIDTH = 18.0f;
-static const float BUTTON_SIZE = 20.0f;
+static const float MAX_BUTTON_SIZE = 20.0f;
 
 // 차이와 주변 보기에서 차이 앞뒤로 남겨 둘 줄 수
 static const int CONTEXT_ROWS = 3;
@@ -42,6 +39,33 @@ static DiffColor GetDiffColor(RowKind kind)
         return DIFF_COLOR_MINOR;
     default:
         return DIFF_COLOR_MODIFIED;
+    }
+}
+
+static UINT32 GetSyntaxColor(const Theme& theme, SyntaxKind kind)
+{
+    switch (kind)
+    {
+    case SYNTAX_KEYWORD:
+        return theme.keyword;
+    case SYNTAX_CONTROL:
+        return theme.control;
+    case SYNTAX_TYPE:
+        return theme.type;
+    case SYNTAX_FUNCTION:
+        return theme.function;
+    case SYNTAX_PREPROCESSOR:
+        return theme.preprocessor;
+    case SYNTAX_MACRO:
+        return theme.macro;
+    case SYNTAX_STRING:
+        return theme.string;
+    case SYNTAX_COMMENT:
+        return theme.comment;
+    case SYNTAX_NUMBER:
+        return theme.number;
+    default:
+        return theme.text;
     }
 }
 
@@ -91,9 +115,16 @@ void CCompareView::ResetPosition()
     m_sideScroll = 0.0f;
     m_currentRow = 0;
     Update();
-    if (!m_document.GetHunks().empty())
+
+    // 첫 줄부터 다르면 다음 차이로 넘어가지 않도록 첫 묶음을 직접 찾는다
+    const std::vector<Hunk>& hunks = m_document.GetHunks();
+    for (size_t i = 0; i < hunks.size(); ++i)
     {
-        SelectHunk(0);
+        if (hunks[i].kind != ROW_MINOR)
+        {
+            SelectHunk(static_cast<int>(i));
+            break;
+        }
     }
 }
 
@@ -104,7 +135,7 @@ void CCompareView::BuildItems()
     int rowCount = static_cast<int>(rows.size());
     std::vector<bool> visible(rowCount, true);
 
-    if (m_settings.viewMode != VIEW_ALL && !m_document.GetHunks().empty())
+    if (m_settings.viewMode != VIEW_ALL && m_document.GetDiffCount() > 0)
     {
         int context = 0;
         if (m_settings.viewMode == VIEW_DIFF_CONTEXT)
@@ -115,6 +146,12 @@ void CCompareView::BuildItems()
         visible = m_unfolded;
         for (const Hunk& hunk : m_document.GetHunks())
         {
+            // 무시하기로 한 차이는 같은 줄처럼 접는다
+            if (hunk.kind == ROW_MINOR)
+            {
+                continue;
+            }
+
             int begin = std::max(0, hunk.rowBegin - context);
             int end = std::min(rowCount, hunk.rowEnd + context);
             for (int i = begin; i < end; ++i)
@@ -213,7 +250,7 @@ void CCompareView::BuildCommentStates()
 
 D2D1_RECT_F CCompareView::GetMapRect() const
 {
-    return D2D1::RectF(m_rect.left, m_rect.top, m_rect.left + MAP_WIDTH, m_rect.bottom - DETAIL_HEIGHT);
+    return D2D1::RectF(m_rect.left, m_rect.top, m_rect.left + MAP_WIDTH, m_rect.bottom - GetDetailHeight());
 }
 
 D2D1_RECT_F CCompareView::GetMiddleRect() const
@@ -242,27 +279,55 @@ D2D1_RECT_F CCompareView::GetPaneRect(Side side) const
 
 D2D1_RECT_F CCompareView::GetDetailRect() const
 {
-    return D2D1::RectF(m_rect.left, m_rect.bottom - DETAIL_HEIGHT, m_rect.right, m_rect.bottom);
+    return D2D1::RectF(m_rect.left, m_rect.bottom - GetDetailHeight(), m_rect.right, m_rect.bottom);
+}
+
+float CCompareView::GetDetailHeight() const
+{
+    return (m_settings.GetLineHeight() + 6.0f) * 2.0f + 12.0f;
+}
+
+// 줄 번호 칸은 가장 큰 번호가 들어가는 만큼 잡는다. 짧은 파일에서도 폭이 흔들리지 않게 네 자리는 비워 둔다.
+float CCompareView::GetNumberWidth() const
+{
+    size_t lines = std::max(m_document.GetFile(SIDE_LEFT).lines.size(), m_document.GetFile(SIDE_RIGHT).lines.size());
+    size_t digits = std::max<size_t>(4, std::to_wstring(lines).size());
+
+    return digits * m_settings.GetFontSize() * 0.55f + 20.0f;
+}
+
+float CCompareView::GetSymbolWidth() const
+{
+    return m_settings.GetFontSize() + 5.0f;
+}
+
+void CCompareView::OnZoom(float ratio)
+{
+    // 맨 위에 보이던 줄이 확대한 뒤에도 맨 위에 남는다
+    m_scroll *= ratio;
+    m_sideScroll *= ratio;
+    ClearCache();
+    LimitScroll();
 }
 
 float CCompareView::GetViewHeight() const
 {
-    return std::max(1.0f, m_rect.bottom - m_rect.top - DETAIL_HEIGHT - SIDE_SCROLL_HEIGHT);
+    return std::max(1.0f, m_rect.bottom - m_rect.top - GetDetailHeight() - SIDE_SCROLL_HEIGHT);
 }
 
 float CCompareView::GetMaxScroll() const
 {
-    float total = m_items.size() * m_settings.GetTheme().lineHeight;
+    float total = m_items.size() * m_settings.GetLineHeight();
     return std::max(0.0f, total - GetViewHeight());
 }
 
 float CCompareView::GetMaxSideScroll() const
 {
     D2D1_RECT_F left = GetPaneRect(SIDE_LEFT);
-    float shown = left.right - left.left - NUMBER_WIDTH - SYMBOL_WIDTH;
+    float shown = left.right - left.left - GetNumberWidth() - GetSymbolWidth();
 
     // 고정폭 글꼴의 한 글자 폭은 크기의 0.6배 안팎이다. 끝이 잘리지 않도록 조금 넉넉하게 잡는다.
-    float total = (m_longest + 2) * m_settings.GetTheme().fontSize * 0.62f;
+    float total = (m_longest + 2) * m_settings.GetFontSize() * 0.62f;
     return std::max(0.0f, total - shown);
 }
 
@@ -298,7 +363,7 @@ float CCompareView::GetSideScroll(Side side) const
         return m_scroll;
     }
 
-    float lineHeight = m_settings.GetTheme().lineHeight;
+    float lineHeight = m_settings.GetLineHeight();
     float viewHeight = GetViewHeight();
     float remain = GetMaxScroll() - m_scroll;
     float anchor = viewHeight / 3.0f;
@@ -322,7 +387,7 @@ float CCompareView::GetSideScroll(Side side) const
 
 float CCompareView::GetItemTop(Side side, int item) const
 {
-    float lineHeight = m_settings.GetTheme().lineHeight;
+    float lineHeight = m_settings.GetLineHeight();
 
     if (m_settings.style == STYLE_NORMAL)
     {
@@ -353,7 +418,7 @@ int CCompareView::FindItem(int row) const
 
 int CCompareView::FindItemAt(Side side, float y) const
 {
-    float lineHeight = m_settings.GetTheme().lineHeight;
+    float lineHeight = m_settings.GetLineHeight();
     int index = static_cast<int>(std::floor((y - m_rect.top + GetSideScroll(side)) / lineHeight));
 
     if (index < 0)
@@ -402,7 +467,7 @@ void CCompareView::SelectRow(int row)
 // 행이 화면 밖이거나 가장자리에 붙어 있으면 위에서 3분의 1 지점으로 옮긴다
 void CCompareView::ShowRow(int row)
 {
-    float lineHeight = m_settings.GetTheme().lineHeight;
+    float lineHeight = m_settings.GetLineHeight();
     float top = FindItem(row) * lineHeight;
     float viewHeight = GetViewHeight();
 
@@ -483,13 +548,13 @@ std::wstring CCompareView::GetCurrentText(Side side) const
 
 void CCompareView::ScrollBy(float rows)
 {
-    m_scroll += rows * m_settings.GetTheme().lineHeight;
+    m_scroll += rows * m_settings.GetLineHeight();
     LimitScroll();
 }
 
 void CCompareView::ScrollPage(int direction)
 {
-    m_scroll += direction * (GetViewHeight() - m_settings.GetTheme().lineHeight * 2.0f);
+    m_scroll += direction * (GetViewHeight() - m_settings.GetLineHeight() * 2.0f);
     LimitScroll();
 }
 
@@ -520,7 +585,7 @@ void CCompareView::MoveCurrentRow(int amount)
     SelectRow(m_items[item].row);
 
     // 한 줄씩 움직일 때는 화면을 크게 옮기지 않고 필요한 만큼만 따라간다
-    float lineHeight = m_settings.GetTheme().lineHeight;
+    float lineHeight = m_settings.GetLineHeight();
     float top = item * lineHeight;
     if (top < m_scroll)
     {
@@ -545,7 +610,7 @@ void CCompareView::ScrollToMap(float y)
 
     float ratio = std::clamp((y - map.top) / (map.bottom - map.top), 0.0f, 1.0f);
     int item = FindItem(static_cast<int>(ratio * (rowCount - 1)));
-    m_scroll = item * m_settings.GetTheme().lineHeight - GetViewHeight() / 2.0f;
+    m_scroll = item * m_settings.GetLineHeight() - GetViewHeight() / 2.0f;
     LimitScroll();
 }
 
@@ -700,7 +765,7 @@ void CCompareView::Draw()
 void CCompareView::DrawPane(Side side)
 {
     D2D1_RECT_F pane = GetPaneRect(side);
-    float lineHeight = m_settings.GetTheme().lineHeight;
+    float lineHeight = m_settings.GetLineHeight();
     float scroll = GetSideScroll(side);
     int first = static_cast<int>(scroll / lineHeight);
     int count = static_cast<int>((pane.bottom - pane.top) / lineHeight) + 2;
@@ -747,7 +812,7 @@ void CCompareView::DrawItem(Side side, int index, const D2D1_RECT_F& pane, float
     const Theme& theme = m_settings.GetTheme();
     const Item& item = m_items[index];
     const DiffRow& row = m_document.GetRows()[item.row];
-    D2D1_RECT_F rect = D2D1::RectF(pane.left, top, pane.right, top + theme.lineHeight);
+    D2D1_RECT_F rect = D2D1::RectF(pane.left, top, pane.right, top + m_settings.GetLineHeight());
 
     if (item.folded > 0)
     {
@@ -776,12 +841,12 @@ void CCompareView::DrawItem(Side side, int index, const D2D1_RECT_F& pane, float
             }
         }
 
-        D2D1_RECT_F number = D2D1::RectF(rect.left, rect.top, rect.left + NUMBER_WIDTH - 8.0f, rect.bottom);
-        D2D1_RECT_F symbol = D2D1::RectF(number.right, rect.top, number.right + SYMBOL_WIDTH, rect.bottom);
-        D2D1_RECT_F text = D2D1::RectF(rect.left + NUMBER_WIDTH + SYMBOL_WIDTH - 4.0f, rect.top, rect.right, rect.bottom);
+        D2D1_RECT_F number = D2D1::RectF(rect.left, rect.top, rect.left + GetNumberWidth() - 8.0f, rect.bottom);
+        D2D1_RECT_F symbol = D2D1::RectF(number.right, rect.top, number.right + GetSymbolWidth(), rect.bottom);
+        D2D1_RECT_F text = D2D1::RectF(rect.left + GetNumberWidth() + GetSymbolWidth() - 4.0f, rect.top, rect.right, rect.bottom);
 
-        m_canvas.DrawText(std::to_wstring(line + 1), number, FONT_CODE, theme.fontSize - 2.0f, TEXT_RIGHT, theme.muted);
-        m_canvas.DrawText(symbols[row.kind], symbol, FONT_CODE, theme.fontSize, TEXT_CENTER, theme.text);
+        m_canvas.DrawText(std::to_wstring(line + 1), number, FONT_CODE, m_settings.GetFontSize() * 0.85f, TEXT_RIGHT, theme.lineNumber);
+        m_canvas.DrawText(symbols[row.kind], symbol, FONT_CODE, m_settings.GetFontSize(), TEXT_CENTER, theme.text);
 
         const CachedLine& cached = GetCachedLine(side, item.row);
         m_canvas.PushClip(text);
@@ -806,7 +871,6 @@ void CCompareView::DrawItem(Side side, int index, const D2D1_RECT_F& pane, float
 
 const CCompareView::CachedLine& CCompareView::GetCachedLine(Side side, int row)
 {
-    const Theme& theme = m_settings.GetTheme();
     std::unordered_map<int, CachedLine>& cache = m_cache[side];
 
     auto found = cache.find(row);
@@ -818,7 +882,7 @@ const CCompareView::CachedLine& CCompareView::GetCachedLine(Side side, int row)
     {
         cache.clear();
     }
-    cache[row] = MakeLine(side, row, theme.fontSize, theme.lineHeight);
+    cache[row] = MakeLine(side, row, m_settings.GetFontSize(), m_settings.GetLineHeight());
     return cache[row];
 }
 
@@ -877,24 +941,7 @@ CCompareView::CachedLine CCompareView::MakeLine(Side side, int rowIndex, float f
         bool inComment = m_inComment[side][lineIndex];
         for (const SyntaxSpan& span : ParseSyntax(text, inComment))
         {
-            UINT32 color = theme.text;
-            if (span.kind == SYNTAX_KEYWORD)
-            {
-                color = theme.keyword;
-            }
-            if (span.kind == SYNTAX_STRING)
-            {
-                color = theme.string;
-            }
-            if (span.kind == SYNTAX_COMMENT)
-            {
-                color = theme.comment;
-            }
-            if (span.kind == SYNTAX_NUMBER)
-            {
-                color = theme.number;
-            }
-
+            UINT32 color = GetSyntaxColor(theme, span.kind);
             DWRITE_TEXT_RANGE range = { static_cast<UINT32>(span.begin), static_cast<UINT32>(span.length) };
             line.layout->SetDrawingEffect(m_canvas.GetBrush(color), range);
         }
@@ -969,7 +1016,7 @@ void CCompareView::DrawMiddle()
         {
             m_canvas.DrawLine(middle.left, top[SIDE_LEFT] + 0.5f, middle.right, top[SIDE_LEFT] + 0.5f, edge, 1.0f);
             m_canvas.DrawLine(middle.left, bottom[SIDE_LEFT] - 0.5f, middle.right, bottom[SIDE_LEFT] - 0.5f, edge, 1.0f);
-            DrawCopyButtons(static_cast<int>(i), top[SIDE_LEFT] + theme.lineHeight / 2.0f);
+            DrawCopyButtons(static_cast<int>(i), top[SIDE_LEFT] + m_settings.GetLineHeight() / 2.0f);
         }
         else
         {
@@ -994,6 +1041,8 @@ void CCompareView::DrawCopyButtons(int hunk, float center)
 {
     const Theme& theme = m_settings.GetTheme();
     D2D1_RECT_F middle = GetMiddleRect();
+    // 축소해서 줄이 낮아지면 위아래 단추가 겹치지 않도록 단추도 줄인다
+    float size = std::min(MAX_BUTTON_SIZE, m_settings.GetLineHeight());
     float middleX = (middle.left + middle.right) / 2.0f;
 
     if (center < middle.top || center > middle.bottom)
@@ -1008,24 +1057,24 @@ void CCompareView::DrawCopyButtons(int hunk, float center)
 
         button.hunk = hunk;
         button.action = VIEW_ACTION_COPY_TO_RIGHT;
-        button.rect = D2D1::RectF(middleX + 1.0f, center - BUTTON_SIZE / 2.0f, middleX + 1.0f + BUTTON_SIZE, center + BUTTON_SIZE / 2.0f);
+        button.rect = D2D1::RectF(middleX + 1.0f, center - size / 2.0f, middleX + 1.0f + size, center + size / 2.0f);
         if (k == 0)
         {
             direction = -1;
             button.action = VIEW_ACTION_COPY_TO_LEFT;
-            button.rect.left = middleX - 1.0f - BUTTON_SIZE;
+            button.rect.left = middleX - 1.0f - size;
             button.rect.right = middleX - 1.0f;
         }
 
         UINT32 color = theme.accent;
         if (hunk == m_hover.hunk && button.action == m_hover.action)
         {
-            m_canvas.FillRound(button.rect, BUTTON_SIZE / 2.0f, theme.accent);
+            m_canvas.FillRound(button.rect, size / 2.0f, theme.accent);
             color = theme.accentText;
         }
         else if (m_settings.style == STYLE_RIBBON)
         {
-            m_canvas.FillRound(button.rect, BUTTON_SIZE / 2.0f, theme.background);
+            m_canvas.FillRound(button.rect, size / 2.0f, theme.background);
         }
         m_canvas.DrawArrow((button.rect.left + button.rect.right) / 2.0f, center, direction, color);
         m_buttons.push_back(button);
@@ -1064,7 +1113,7 @@ void CCompareView::DrawMap()
         }
     }
 
-    float lineHeight = theme.lineHeight;
+    float lineHeight = m_settings.GetLineHeight();
     int lastItem = static_cast<int>(m_items.size()) - 1;
     int first = std::clamp(static_cast<int>(m_scroll / lineHeight), 0, lastItem);
     int last = std::clamp(static_cast<int>((m_scroll + GetViewHeight()) / lineHeight), 0, lastItem);
@@ -1149,7 +1198,7 @@ void CCompareView::DrawDetail()
     const Theme& theme = m_settings.GetTheme();
     const std::vector<DiffRow>& rows = m_document.GetRows();
     D2D1_RECT_F detail = GetDetailRect();
-    const float LINE = 26.0f;
+    const float LINE = m_settings.GetLineHeight() + 6.0f;
 
     m_canvas.FillRect(detail, theme.background);
     m_canvas.DrawLine(detail.left, detail.top + 0.5f, detail.right, detail.top + 0.5f, theme.border, 1.0f);
@@ -1170,7 +1219,7 @@ void CCompareView::DrawDetail()
             continue;
         }
 
-        CachedLine line = MakeLine(side, m_currentRow, theme.fontSize + 1.0f, LINE);
+        CachedLine line = MakeLine(side, m_currentRow, m_settings.GetFontSize() + 1.0f, LINE);
         float left = detail.left + 70.0f;
         m_canvas.PushClip(D2D1::RectF(left, top, detail.right, top + LINE));
         for (const D2D1_RECT_F& word : line.words)

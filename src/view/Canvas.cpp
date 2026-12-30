@@ -64,6 +64,17 @@ void CCanvas::ChooseFonts()
     }
 }
 
+void CCanvas::SetCodeFont(const std::wstring& name)
+{
+    ComRef<IDWriteFontCollection> fonts;
+
+    ChooseFonts();
+    if (!name.empty() && SUCCEEDED(m_write->GetSystemFontCollection(fonts.Put(), FALSE)) && HasFont(fonts.Get(), name.c_str()))
+    {
+        m_codeFont = name;
+    }
+}
+
 void CCanvas::Resize()
 {
     RECT rect = {};

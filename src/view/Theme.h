@@ -18,9 +18,15 @@ enum DiffColor
     DIFF_COLOR_COUNT
 };
 
+// 정하지 않은 색. 색은 0xRRGGBB 만 쓰므로 이 값과 겹치지 않는다.
+const UINT32 NO_COLOR = 0xFF000000;
+
 struct Theme
 {
     std::wstring name;
+
+    // 사용자가 글꼴을 "자동" 으로 두었을 때 먼저 찾을 코드 글꼴. 비어 있으면 공통 순서를 따른다.
+    std::wstring codeFont;
 
     // 어두운 테마인지. 창 제목 줄과 입력 칸의 색을 맞출 때 쓴다.
     bool dark = false;
@@ -48,8 +54,38 @@ struct Theme
     UINT32 comment = 0;
     UINT32 number = 0;
 
+    // 아래 색은 정하지 않으면(NO_COLOR) FinishTheme 이 비슷한 색으로 채운다
+    UINT32 control = NO_COLOR;
+    UINT32 type = NO_COLOR;
+    UINT32 function = NO_COLOR;
+    UINT32 preprocessor = NO_COLOR;
+    UINT32 macro = NO_COLOR;
+    UINT32 lineNumber = NO_COLOR;
+
+    // 도구 모음과 상태 줄
+    UINT32 toolBack = NO_COLOR;
+    UINT32 statusBack = NO_COLOR;
+    UINT32 statusText = NO_COLOR;
+
+    // 폴더를 비교하는 동안의 상태 줄 바탕
+    UINT32 busyBack = NO_COLOR;
+
+    // 단추. buttonBack 과 buttonEdge 는 끝까지 NO_COLOR 로 남으면 그리지 않는다.
+    UINT32 buttonBack = NO_COLOR;
+    UINT32 buttonEdge = NO_COLOR;
+    UINT32 hoverBack = NO_COLOR;
+    UINT32 checkedBack = NO_COLOR;
+    UINT32 checkedEdge = NO_COLOR;
+    UINT32 checkedText = NO_COLOR;
+
+    // 테두리 없는 단추를 쓰는 테마인지
+    bool flatButton = false;
+
     UINT32 lineColor[DIFF_COLOR_COUNT] = {};
     UINT32 wordColor[DIFF_COLOR_COUNT] = {};
 };
 
 const std::vector<Theme>& GetThemes();
+
+// 앞쪽의 현대적인 테마(IDE, macOS, Windows 11) 수. 메뉴에서 이 뒤에 구분선을 넣는다.
+const int MODERN_THEME_COUNT = 6;

@@ -46,6 +46,9 @@ public:
 
     void SwapSides();
 
+    // 한쪽을 비운다. 한쪽에만 있는 파일을 열 때 쓴다.
+    void Close(Side side);
+
     bool IsOpen(Side side) const;
     bool IsModified(Side side) const;
     SaveResult Save(Side side, int& badLine);
@@ -54,6 +57,9 @@ public:
     const CTextFile& GetFile(Side side) const;
     const std::vector<DiffRow>& GetRows() const;
     const std::vector<Hunk>& GetHunks() const;
+
+    // 무시하기로 한 것을 뺀 진짜 차이의 수
+    int GetDiffCount() const;
 
     // 내용이 바뀔 때마다 1씩 늘어난다. 화면이 저장해 둔 글자 배치를 버려야 하는지 판단할 때 쓴다.
     int GetRevision() const;

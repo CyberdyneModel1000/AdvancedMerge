@@ -1,6 +1,284 @@
-// 기본으로 제공하는 테마 11종
+// 기본으로 제공하는 테마 모음.
+// 하나를 더하려면 Make 함수를 만들고 맨 아래 목록에 넣는다.
 
 #include "Theme.h"
+
+// Visual Studio 계열의 어두운 화면. 각진 모서리, 테두리 없는 단추, 파란 상태 줄
+static Theme MakeIdeDark()
+{
+    Theme t;
+
+    t.name = L"IDE 다크";
+    t.codeFont = L"Cascadia Mono";
+    t.dark = true;
+    t.flatButton = true;
+    t.corner = 0.0f;
+    t.fontSize = 13.5f;
+    t.lineHeight = 21.0f;
+    t.background = 0x1E1E1E;
+    t.bar = 0x252526;
+    t.panel = 0x1F1F1F;
+    t.text = 0xDCDCDC;
+    t.muted = 0xA0A0A0;
+    t.border = 0x3C3C3C;
+    t.accent = 0x3794FF;
+    t.accentText = 0xFFFFFF;
+    t.gap = 0x2D2D30;
+    t.keyword = 0x569CD6;
+    t.control = 0xD8A0DF;
+    t.type = 0x4EC9B0;
+    t.string = 0xD69D85;
+    t.comment = 0x57A64A;
+    t.number = 0xB5CEA8;
+    t.preprocessor = 0x9B9B9B;
+    t.function = 0xDCDCAA;
+    t.macro = 0xBEB7FF;
+    t.lineNumber = 0x6E7681;
+    t.toolBack = 0x1F1F1F;
+    t.statusBack = 0x007ACC;
+    t.statusText = 0xFFFFFF;
+    t.busyBack = 0x68217A;
+    t.hoverBack = 0x3D3D3D;
+    t.checkedBack = 0x3D3D3D;
+    t.checkedEdge = 0x8F7EE7;
+    t.lineColor[DIFF_COLOR_ADDED] = 0x1B3347;
+    t.lineColor[DIFF_COLOR_REMOVED] = 0x45261E;
+    t.lineColor[DIFF_COLOR_MODIFIED] = 0x3A3418;
+    t.lineColor[DIFF_COLOR_MINOR] = 0x29292C;
+    t.wordColor[DIFF_COLOR_ADDED] = 0x264F78;
+    t.wordColor[DIFF_COLOR_REMOVED] = 0x7D3B2A;
+    t.wordColor[DIFF_COLOR_MODIFIED] = 0x6B5A1E;
+    t.wordColor[DIFF_COLOR_MINOR] = 0x3F3F46;
+    return t;
+}
+
+// Visual Studio 계열의 밝은 화면
+static Theme MakeIdeLight()
+{
+    Theme t;
+
+    t.name = L"IDE 라이트";
+    t.codeFont = L"Cascadia Mono";
+    t.flatButton = true;
+    t.corner = 0.0f;
+    t.fontSize = 13.5f;
+    t.lineHeight = 21.0f;
+    t.background = 0xFFFFFF;
+    t.bar = 0xF5F5F5;
+    t.panel = 0xEEEEF2;
+    t.text = 0x1E1E1E;
+    t.muted = 0x5C5C5C;
+    t.border = 0xCCCEDB;
+    t.accent = 0x005FB8;
+    t.accentText = 0xFFFFFF;
+    t.gap = 0xE7E8EC;
+    t.keyword = 0x0000FF;
+    t.control = 0x8F08C4;
+    t.type = 0x2B91AF;
+    t.string = 0xA31515;
+    t.comment = 0x008000;
+    t.number = 0x098658;
+    t.preprocessor = 0x808080;
+    t.function = 0x74531F;
+    t.macro = 0x6F008A;
+    t.lineNumber = 0x2B91AF;
+    t.toolBack = 0xEEEEF2;
+    t.statusBack = 0x007ACC;
+    t.statusText = 0xFFFFFF;
+    t.busyBack = 0x68217A;
+    t.hoverBack = 0xC9DEF5;
+    t.checkedBack = 0xE7E8EC;
+    t.checkedEdge = 0x6750C4;
+    t.lineColor[DIFF_COLOR_ADDED] = 0xE1EFFC;
+    t.lineColor[DIFF_COLOR_REMOVED] = 0xFDEBE3;
+    t.lineColor[DIFF_COLOR_MODIFIED] = 0xFFF8DC;
+    t.lineColor[DIFF_COLOR_MINOR] = 0xF3F3F5;
+    t.wordColor[DIFF_COLOR_ADDED] = 0xADD6FF;
+    t.wordColor[DIFF_COLOR_REMOVED] = 0xF7C4AE;
+    t.wordColor[DIFF_COLOR_MODIFIED] = 0xF3DF8E;
+    t.wordColor[DIFF_COLOR_MINOR] = 0xDADBE2;
+    return t;
+}
+
+// 둥근 모서리와 옅은 단추를 쓰는 macOS 느낌의 어두운 화면
+static Theme MakeMacDark()
+{
+    Theme t;
+
+    t.name = L"macOS 다크";
+    t.dark = true;
+    t.flatButton = true;
+    t.corner = 7.0f;
+    t.lineHeight = 21.0f;
+    t.background = 0x1E1E1E;
+    t.bar = 0x2A2A2C;
+    t.panel = 0x262628;
+    t.text = 0xE4E4E6;
+    t.muted = 0x98989D;
+    t.border = 0x3A3A3C;
+    t.accent = 0x0A84FF;
+    t.accentText = 0xFFFFFF;
+    t.gap = 0x2C2C2E;
+    t.keyword = 0xFC5FA3;
+    t.type = 0x9EF1DD;
+    t.string = 0xFC6A5D;
+    t.comment = 0x7F8C98;
+    t.number = 0xD0BF69;
+    t.preprocessor = 0xFD8F3F;
+    t.function = 0x67B7A4;
+    t.macro = 0xFD8F3F;
+    t.lineNumber = 0x6E6E73;
+    t.toolBack = 0x2D2D2F;
+    t.buttonBack = 0x3A3A3C;
+    t.hoverBack = 0x48484A;
+    t.checkedBack = 0x636366;
+    t.checkedEdge = 0x636366;
+    t.lineColor[DIFF_COLOR_ADDED] = 0x17324D;
+    t.lineColor[DIFF_COLOR_REMOVED] = 0x4A2622;
+    t.lineColor[DIFF_COLOR_MODIFIED] = 0x3D3517;
+    t.lineColor[DIFF_COLOR_MINOR] = 0x29292B;
+    t.wordColor[DIFF_COLOR_ADDED] = 0x1F5C94;
+    t.wordColor[DIFF_COLOR_REMOVED] = 0x8A3B33;
+    t.wordColor[DIFF_COLOR_MODIFIED] = 0x70601F;
+    t.wordColor[DIFF_COLOR_MINOR] = 0x444446;
+    return t;
+}
+
+// macOS 느낌의 밝은 화면. 고른 단추는 흰 바탕으로 떠 보인다
+static Theme MakeMacLight()
+{
+    Theme t;
+
+    t.name = L"macOS 라이트";
+    t.flatButton = true;
+    t.corner = 7.0f;
+    t.lineHeight = 21.0f;
+    t.background = 0xFFFFFF;
+    t.bar = 0xF6F6F6;
+    t.panel = 0xF9F9FA;
+    t.text = 0x1D1D1F;
+    t.muted = 0x6E6E73;
+    t.border = 0xD9D9DE;
+    t.accent = 0x007AFF;
+    t.accentText = 0xFFFFFF;
+    t.gap = 0xEBEBEE;
+    t.keyword = 0x9B2393;
+    t.type = 0x0B4F79;
+    t.string = 0xC41A16;
+    t.comment = 0x5D6C79;
+    t.number = 0x1C00CF;
+    t.preprocessor = 0x643820;
+    t.function = 0x326D74;
+    t.macro = 0x643820;
+    t.lineNumber = 0xA1A1A6;
+    t.toolBack = 0xF2F2F4;
+    t.buttonBack = 0xE5E5EA;
+    t.hoverBack = 0xDADAE0;
+    t.checkedBack = 0xFFFFFF;
+    t.checkedEdge = 0xC7C7CC;
+    t.lineColor[DIFF_COLOR_ADDED] = 0xE2F0FF;
+    t.lineColor[DIFF_COLOR_REMOVED] = 0xFFE9E5;
+    t.lineColor[DIFF_COLOR_MODIFIED] = 0xFFF7D6;
+    t.lineColor[DIFF_COLOR_MINOR] = 0xF4F4F6;
+    t.wordColor[DIFF_COLOR_ADDED] = 0xA8D3FF;
+    t.wordColor[DIFF_COLOR_REMOVED] = 0xFFBDB3;
+    t.wordColor[DIFF_COLOR_MODIFIED] = 0xF7DF85;
+    t.wordColor[DIFF_COLOR_MINOR] = 0xDCDCE1;
+    return t;
+}
+
+// Windows 11 설정 화면 느낌의 어두운 화면
+static Theme MakeWin11Dark()
+{
+    Theme t;
+
+    t.name = L"Windows 11 다크";
+    t.codeFont = L"Cascadia Mono";
+    t.dark = true;
+    t.corner = 4.0f;
+    t.lineHeight = 21.0f;
+    t.background = 0x1F1F1F;
+    t.bar = 0x202020;
+    t.panel = 0x272727;
+    t.text = 0xF3F3F3;
+    t.muted = 0xB0B0B0;
+    t.border = 0x3A3A3A;
+    t.accent = 0x60CDFF;
+    t.accentText = 0x000000;
+    t.gap = 0x2D2D2D;
+    t.keyword = 0x569CD6;
+    t.control = 0xC586C0;
+    t.type = 0x4EC9B0;
+    t.string = 0xCE9178;
+    t.comment = 0x6A9955;
+    t.number = 0xB5CEA8;
+    t.preprocessor = 0xC586C0;
+    t.function = 0xDCDCAA;
+    t.macro = 0x4FC1FF;
+    t.lineNumber = 0x858585;
+    t.toolBack = 0x202020;
+    t.buttonBack = 0x2D2D2D;
+    t.buttonEdge = 0x383838;
+    t.hoverBack = 0x343434;
+    t.checkedBack = 0x60CDFF;
+    t.checkedEdge = 0x60CDFF;
+    t.checkedText = 0x000000;
+    t.lineColor[DIFF_COLOR_ADDED] = 0x17344A;
+    t.lineColor[DIFF_COLOR_REMOVED] = 0x45271F;
+    t.lineColor[DIFF_COLOR_MODIFIED] = 0x3B3518;
+    t.lineColor[DIFF_COLOR_MINOR] = 0x2A2A2A;
+    t.wordColor[DIFF_COLOR_ADDED] = 0x1F5F87;
+    t.wordColor[DIFF_COLOR_REMOVED] = 0x80402C;
+    t.wordColor[DIFF_COLOR_MODIFIED] = 0x6E5E1F;
+    t.wordColor[DIFF_COLOR_MINOR] = 0x444444;
+    return t;
+}
+
+// Windows 11 설정 화면 느낌의 밝은 화면
+static Theme MakeWin11Light()
+{
+    Theme t;
+
+    t.name = L"Windows 11 라이트";
+    t.codeFont = L"Cascadia Mono";
+    t.corner = 4.0f;
+    t.lineHeight = 21.0f;
+    t.background = 0xFFFFFF;
+    t.bar = 0xF3F3F3;
+    t.panel = 0xF9F9F9;
+    t.text = 0x1B1B1B;
+    t.muted = 0x5F5F5F;
+    t.border = 0xE0E0E0;
+    t.accent = 0x005FB8;
+    t.accentText = 0xFFFFFF;
+    t.gap = 0xEBEBEB;
+    t.keyword = 0x0000FF;
+    t.control = 0xAF00DB;
+    t.type = 0x267F99;
+    t.string = 0xA31515;
+    t.comment = 0x008000;
+    t.number = 0x098658;
+    t.preprocessor = 0xAF00DB;
+    t.function = 0x795E26;
+    t.macro = 0x0070C1;
+    t.lineNumber = 0x237893;
+    t.toolBack = 0xF3F3F3;
+    t.buttonBack = 0xFDFDFD;
+    t.buttonEdge = 0xDDDDDD;
+    t.hoverBack = 0xF0F0F0;
+    t.checkedBack = 0x005FB8;
+    t.checkedEdge = 0x005FB8;
+    t.checkedText = 0xFFFFFF;
+    t.lineColor[DIFF_COLOR_ADDED] = 0xE0EFFB;
+    t.lineColor[DIFF_COLOR_REMOVED] = 0xFDEAE2;
+    t.lineColor[DIFF_COLOR_MODIFIED] = 0xFFF7D9;
+    t.lineColor[DIFF_COLOR_MINOR] = 0xF4F4F4;
+    t.wordColor[DIFF_COLOR_ADDED] = 0xA6D2F7;
+    t.wordColor[DIFF_COLOR_REMOVED] = 0xF8C3A9;
+    t.wordColor[DIFF_COLOR_MODIFIED] = 0xF4DD84;
+    t.wordColor[DIFF_COLOR_MINOR] = 0xDCDCDC;
+    return t;
+}
 
 static Theme MakeLight()
 {
@@ -253,12 +531,48 @@ static Theme MakeTeal()
     return t;
 }
 
+static void Fill(UINT32& color, UINT32 value)
+{
+    if (color == NO_COLOR)
+    {
+        color = value;
+    }
+}
+
+// 테마마다 모든 색을 적지 않아도 되도록, 비워 둔 색을 비슷한 역할의 색으로 채운다
+static Theme FinishTheme(Theme t)
+{
+    Fill(t.control, t.keyword);
+    Fill(t.type, t.keyword);
+    Fill(t.function, t.text);
+    Fill(t.preprocessor, t.keyword);
+    Fill(t.macro, t.text);
+    Fill(t.lineNumber, t.muted);
+    Fill(t.toolBack, t.background);
+    Fill(t.statusBack, t.bar);
+    Fill(t.statusText, t.muted);
+    Fill(t.busyBack, t.statusBack);
+    Fill(t.hoverBack, t.bar);
+    Fill(t.checkedBack, t.lineColor[DIFF_COLOR_ADDED]);
+    Fill(t.checkedEdge, t.accent);
+    Fill(t.checkedText, t.text);
+    if (!t.flatButton)
+    {
+        Fill(t.buttonEdge, t.border);
+    }
+    return t;
+}
+
 const std::vector<Theme>& GetThemes()
 {
+    // 앞의 여섯은 MODERN_THEME_COUNT 와 수가 맞아야 한다
     static const std::vector<Theme> themes =
     {
-        MakeLight(), MakeDark(), MakeBlack(), MakeHighContrast(), MakeColorBlind(), MakeMono(),
-        MakeAmber(), MakeBlueprint(), MakeRounded(), MakeClassic(), MakeTeal()
+        FinishTheme(MakeIdeDark()), FinishTheme(MakeIdeLight()), FinishTheme(MakeMacDark()), FinishTheme(MakeMacLight()),
+        FinishTheme(MakeWin11Dark()), FinishTheme(MakeWin11Light()),
+        FinishTheme(MakeLight()), FinishTheme(MakeDark()), FinishTheme(MakeBlack()), FinishTheme(MakeHighContrast()),
+        FinishTheme(MakeColorBlind()), FinishTheme(MakeMono()), FinishTheme(MakeAmber()), FinishTheme(MakeBlueprint()),
+        FinishTheme(MakeRounded()), FinishTheme(MakeClassic()), FinishTheme(MakeTeal())
     };
     return themes;
 }

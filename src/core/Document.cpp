@@ -2,6 +2,8 @@
 
 #include "Document.h"
 
+#include "Syntax.h"
+
 #include <algorithm>
 
 static Side GetOtherSide(Side side)
@@ -106,7 +108,13 @@ void CDocument::Compare()
         return;
     }
 
-    m_rows = m_engine.Compare(texts[SIDE_LEFT], texts[SIDE_RIGHT], m_options);
+    // 주석 규칙은 C 계열 코드에만 맞는다. 일반 글에서 // 뒤를 지우면 인터넷 주소까지 사라진다.
+    DiffOptions options = m_options;
+    if (!IsCodeFile(m_files[SIDE_LEFT].GetPath()) && !IsCodeFile(m_files[SIDE_RIGHT].GetPath()))
+    {
+        options.ignoreComment = false;
+    }
+    m_rows = m_engine.Compare(texts[SIDE_LEFT], texts[SIDE_RIGHT], options);
 
     int next[SIDE_COUNT] = { 0, 0 };
     int rowCount = static_cast<int>(m_rows.size());
@@ -362,4 +370,28 @@ const std::vector<Hunk>& CDocument::GetHunks() const
 int CDocument::GetRevision() const
 {
     return m_revision;
+}
+
+void CDocument::Close(Side side)
+{
+    m_files[side] = CTextFile();
+    m_open[side] = false;
+    m_distance[side] = 0;
+    m_undo.clear();
+    m_redo.clear();
+    Compare();
+}
+
+int CDocument::GetDiffCount() const
+{
+    int count = 0;
+
+    for (const Hunk& hunk : m_hunks)
+    {
+        if (hunk.kind != ROW_MINOR)
+        {
+            ++count;
+        }
+    }
+    return count;
 }

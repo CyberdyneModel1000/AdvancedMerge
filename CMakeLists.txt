@@ -22,11 +22,13 @@ add_library(core STATIC
     src/core/Syntax.cpp
     src/core/TextFile.cpp
     src/core/DiffEngine.cpp
-    src/core/Document.cpp)
+    src/core/Document.cpp
+    src/core/FolderCompare.cpp)
 
 add_executable(AdvancedMerge WIN32
     src/view/Canvas.cpp
     src/view/CompareView.cpp
+    src/view/FolderView.cpp
     src/view/Theme.cpp
     src/app/Main.cpp
     src/app/MainWindow.cpp
