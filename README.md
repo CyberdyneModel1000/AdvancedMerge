@@ -51,4 +51,4 @@ AdvancedMerge.exe --unregister
 | F5 | 다시 읽기 |
 | Shift+휠 | 가로 스크롤 |
 
-유지보수와 이어서 개발하는 방법은 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)에 있습니다.
+유지보수와 이어서 개발하는 방법은 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)에 있습니다. 앞으로 만들 기능까지 담은 전체 명세는 [docs/SPEC.md](docs/SPEC.md)에 있습니다.
