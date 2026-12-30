@@ -1,0 +1,15 @@
+build/
+out/
+bin/
+obj/
+.vs/
+x64/
+Debug/
+Release/
+*.exe
+*.obj
+*.o
+*.pdb
+*.ilk
+*.user
+*.aps

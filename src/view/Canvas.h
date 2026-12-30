@@ -1,0 +1,139 @@
+// Direct2D 와 DirectWrite 를 감싸 그리기를 단순하게 만든 클래스.
+// 좌표 단위는 96 DPI 기준의 논리 픽셀이다. 화면 배율은 여기서 알아서 처리한다.
+
+#pragma once
+
+#include <windows.h>
+
+#include <d2d1.h>
+#include <dwrite.h>
+
+#include <string>
+#include <unordered_map>
+
+// COM 객체를 들고 있다가 사라질 때 Release 를 불러 주는 간단한 포인터
+template <class T>
+class ComRef
+{
+public:
+    ComRef()
+    {
+    }
+
+    ComRef(const ComRef& other) : m_ptr(other.m_ptr)
+    {
+        if (m_ptr != nullptr)
+        {
+            m_ptr->AddRef();
+        }
+    }
+
+    ~ComRef()
+    {
+        Reset();
+    }
+
+    ComRef& operator=(const ComRef& other)
+    {
+        if (other.m_ptr != nullptr)
+        {
+            other.m_ptr->AddRef();
+        }
+        Reset();
+        m_ptr = other.m_ptr;
+        return *this;
+    }
+
+    void Reset()
+    {
+        if (m_ptr != nullptr)
+        {
+            m_ptr->Release();
+            m_ptr = nullptr;
+        }
+    }
+
+    T* Get() const
+    {
+        return m_ptr;
+    }
+
+    // 객체를 만들어 주는 함수에 넘길 주소. 들고 있던 것은 먼저 놓는다.
+    T** Put()
+    {
+        Reset();
+        return &m_ptr;
+    }
+
+    T* operator->() const
+    {
+        return m_ptr;
+    }
+
+private:
+    T* m_ptr = nullptr;
+};
+
+enum TextAlign
+{
+    TEXT_LEFT,
+    TEXT_CENTER,
+    TEXT_RIGHT
+};
+
+enum FontKind
+{
+    FONT_UI,
+    FONT_CODE
+};
+
+class CCanvas
+{
+public:
+    bool Create(HWND window);
+    void Resize();
+
+    // 그리기를 시작한다. 그래픽 장치를 쓸 수 없으면 false 를 돌려준다.
+    bool Begin();
+
+    // 그리기를 끝낸다. false 면 그래픽 장치가 바뀐 것이므로 저장해 둔 글자 배치를 버리고 다시 그려야 한다.
+    bool End();
+
+    void FillRect(const D2D1_RECT_F& rect, UINT32 color);
+    void FillRound(const D2D1_RECT_F& rect, float corner, UINT32 color);
+    void FrameRound(const D2D1_RECT_F& rect, float corner, UINT32 color, float width);
+    void DrawLine(float x0, float y0, float x1, float y1, UINT32 color, float width);
+
+    // 왼쪽 구간(leftTop~leftBottom)과 오른쪽 구간을 부드러운 곡선으로 잇는 띠를 그린다
+    void DrawRibbon(float x0, float x1, float leftTop, float leftBottom, float rightTop, float rightBottom, UINT32 fill, UINT32 edge);
+
+    // 화살표. direction 이 1 이면 오른쪽, -1 이면 왼쪽을 가리킨다.
+    void DrawArrow(float x, float y, int direction, UINT32 color);
+
+    void DrawText(const std::wstring& text, const D2D1_RECT_F& rect, FontKind font, float size, TextAlign align, UINT32 color);
+    void DrawLayout(IDWriteTextLayout* layout, float x, float y, UINT32 color);
+    float MeasureText(const std::wstring& text, FontKind font, float size);
+
+    // 한 줄짜리 글자 배치를 만든다. 코드 한 줄을 여러 색으로 그릴 때 쓴다.
+    ComRef<IDWriteTextLayout> CreateLayout(const std::wstring& text, FontKind font, float size, float lineHeight);
+
+    void PushClip(const D2D1_RECT_F& rect);
+    void PopClip();
+
+    ID2D1SolidColorBrush* GetBrush(UINT32 color);
+    float GetScale() const;
+    D2D1_SIZE_F GetSize() const;
+
+private:
+    void ChooseFonts();
+    bool HasFont(IDWriteFontCollection* fonts, const wchar_t* name) const;
+
+    HWND m_window = nullptr;
+    float m_scale = 1.0f;
+    ComRef<ID2D1Factory> m_factory;
+    ComRef<IDWriteFactory> m_write;
+    ComRef<ID2D1HwndRenderTarget> m_target;
+    std::unordered_map<UINT32, ComRef<ID2D1SolidColorBrush>> m_brushes;
+    std::wstring m_uiFont;
+    std::wstring m_codeFont;
+};
