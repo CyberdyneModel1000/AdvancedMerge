@@ -55,6 +55,8 @@ public:
     void OnFocus(bool focused) override;
     bool OnBlink() override;
     void OnIdle() override;
+    void OnRest() override;
+    void OnResult() override;
     bool OnCommand(int command, int value) override;
     bool IsEnabled(int command) const override;
     void OnActivate() override;
@@ -67,6 +69,8 @@ private:
     bool IsLocked();
     void AfterChange();
     void UpdateRecovery();
+    void StartCompare();
+    static void RunCompareThread(std::shared_ptr<CompareJob> job, HWND window, int page);
     void CopyToClipboard();
     void Paste();
     bool SaveSide(Side side);
@@ -88,5 +92,8 @@ private:
     Side m_pinSide = SIDE_LEFT;
     int m_pinLine = -1;
     int m_compareTime = 0;
+
+    // 뒤쪽 스레드에서 도는 비교. 없으면 비어 있다.
+    std::shared_ptr<CompareJob> m_job;
     bool m_asking = false;
 };

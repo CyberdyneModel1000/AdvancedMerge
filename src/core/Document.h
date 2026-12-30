@@ -6,6 +6,7 @@
 #include "DiffEngine.h"
 #include "TextFile.h"
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -46,6 +47,18 @@ struct FindHit
     int length = 0;
 };
 
+// 뒤쪽 스레드에 맡기는 비교 한 번. 시작할 때의 내용을 복사해 가므로 그동안 계속 고쳐도 된다.
+struct CompareJob
+{
+    std::vector<std::wstring> texts[SIDE_COUNT];
+    DiffOptions options;
+    int revision = 0;
+
+    // 결과
+    std::vector<DiffRow> rows;
+    int time = 0;
+};
+
 class CDocument
 {
 public:
@@ -76,6 +89,15 @@ public:
     // 한 줄만 고쳤을 때는 그 줄만 먼저 갱신하고 전체 비교를 미룬다. 미뤄 둔 비교가 있으면 지금 한다.
     bool NeedsCompare() const;
     void CompareNow();
+
+    // 오래 걸리는 비교를 뒤쪽 스레드에 맡길 때 쓴다. Begin 과 Finish 는 화면 스레드에서, Run 은 아무 데서나 부른다.
+    // Finish 는 그 사이에 내용이 또 바뀌었으면 결과를 버리고 false 를 돌려준다.
+    std::shared_ptr<CompareJob> BeginCompare() const;
+    static void RunCompare(CompareJob& job);
+    bool FinishCompare(CompareJob& job);
+
+    // 지난번 비교에 걸린 시간(ms). 화면을 멈추고 해도 되는지 판단할 때 쓴다.
+    int GetCompareTime() const;
 
     // 바로 앞의 변경이 한 줄만 갱신한 것이면 그 행. 아니면 -1
     int GetQuickRow() const;
@@ -143,13 +165,19 @@ private:
     void PushEdit(const Edit& edit);
     void CopyRange(const Hunk& range, Side from, bool append = false);
     void BuildHunks();
+    int FindSameHunk(const Hunk& wanted) const;
 
     void Compare();
+    void SetRows(std::vector<DiffRow>& rows);
+    void BuildLineIndex();
+
+    // 줄 수가 바뀐 편집을 전체 비교 없이 행에 먼저 반영한다. 짝은 나중에 다시 맞춘다.
+    void SpliceRows(Side side, int begin, int oldCount, int newCount);
+    void AfterLineChange(Side side, int begin, int oldCount, int newCount);
     void ReplaceLines(Side side, int begin, const std::vector<TextLine>& from, const std::vector<TextLine>& to);
 
     CTextFile m_files[SIDE_COUNT];
     bool m_open[SIDE_COUNT] = { false, false };
-    CDiffEngine m_engine;
     DiffOptions m_options;
     std::vector<DiffRow> m_rows;
     std::vector<Hunk> m_hunks;
@@ -164,6 +192,7 @@ private:
 
     int m_revision = 0;
     int m_quickRow = -1;
+    int m_compareTime = 0;
     bool m_stale = false;
     int m_group = 0;
     int m_lastGroup = 0;

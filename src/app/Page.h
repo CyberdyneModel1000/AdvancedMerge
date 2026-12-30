@@ -27,6 +27,9 @@ public:
     virtual Settings& GetSettings() = 0;
     virtual void Redraw() = 0;
 
+    // 손을 뗀 지 2초가 되면 OnRest 를 부른다. 다시 부르면 처음부터 센다.
+    virtual void StartRest() = 0;
+
     // 상태 줄에 잠깐 보여 줄 말
     virtual void SetMessage(const std::wstring& text) = 0;
 
@@ -130,6 +133,11 @@ public:
 
     // 입력이 잠깐 멈췄을 때
     virtual void OnIdle()
+    {
+    }
+
+    // 한참 손을 뗐을 때. 디스크에 쓰는 일은 여기서 한다.
+    virtual void OnRest()
     {
     }
 

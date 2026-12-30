@@ -2,8 +2,14 @@
 
 #include "Canvas.h"
 
+#include <algorithm>
+#include <cmath>
+
 // 가로로 자르지 않는 배치를 만들 때 쓰는 충분히 큰 폭
 static const float WIDE = 100000.0f;
+
+// 이보다 많이 쌓이면 저장해 둔 글자 배치를 비운다. 한 화면에 쓰는 것은 몇백 개다.
+static const size_t MAX_TEXTS = 4000;
 
 bool CCanvas::Create(HWND window)
 {
@@ -39,6 +45,8 @@ void CCanvas::ChooseFonts()
     static const wchar_t* const uiFonts[] = { L"Malgun Gothic", L"맑은 고딕", L"Noto Sans CJK KR", L"Segoe UI" };
     ComRef<IDWriteFontCollection> fonts;
 
+    m_formats.clear();
+    m_texts.clear();
     m_codeFont = L"Courier New";
     m_uiFont = L"Segoe UI";
     if (FAILED(m_write->GetSystemFontCollection(fonts.Put(), FALSE)))
@@ -71,6 +79,8 @@ void CCanvas::SetCodeFont(const std::wstring& name)
     ChooseFonts();
     if (!name.empty() && SUCCEEDED(m_write->GetSystemFontCollection(fonts.Put(), FALSE)) && HasFont(fonts.Get(), name.c_str()))
     {
+        m_formats.clear();
+        m_texts.clear();
         m_codeFont = name;
     }
 }
@@ -85,6 +95,8 @@ void CCanvas::Resize()
         return;
     }
 
+    // 빗금 무늬는 배율에 맞춰 만든 그림이라 다시 만들어야 한다
+    m_hatches.clear();
     GetClientRect(m_window, &rect);
     m_target->SetDpi(96.0f * m_scale, 96.0f * m_scale);
     m_target->Resize(D2D1::SizeU(rect.right, rect.bottom));
@@ -98,8 +110,9 @@ bool CCanvas::Begin()
         GetClientRect(m_window, &rect);
 
         D2D1_RENDER_TARGET_PROPERTIES common = D2D1::RenderTargetProperties();
-        D2D1_HWND_RENDER_TARGET_PROPERTIES target = D2D1::HwndRenderTargetProperties(m_window, D2D1::SizeU(rect.right, rect.bottom));
+        D2D1_HWND_RENDER_TARGET_PROPERTIES target = D2D1::HwndRenderTargetProperties(m_window, D2D1::SizeU(rect.right, rect.bottom), D2D1_PRESENT_OPTIONS_IMMEDIATELY);
 
+        // 모니터가 다음 화면을 그릴 때까지 기다리지 않는다. 기다리면 그동안 키 입력이 밀린다.
         common.dpiX = 96.0f * m_scale;
         common.dpiY = 96.0f * m_scale;
         if (FAILED(m_factory->CreateHwndRenderTarget(common, target, m_target.Put())))
@@ -121,6 +134,7 @@ bool CCanvas::End()
     {
         // 원격 접속 전환이나 드라이버 갱신으로 장치가 사라진 경우. 붓도 장치에 묶여 있어 함께 버린다.
         m_brushes.clear();
+        m_hatches.clear();
         m_target.Reset();
         return false;
     }
@@ -202,79 +216,138 @@ void CCanvas::DrawArrow(float x, float y, int direction, UINT32 color)
     DrawLine(x + 1.0f * d, y + 4.0f, x + 5.0f * d, y, color, 1.6f);
 }
 
-ComRef<IDWriteTextLayout> CCanvas::CreateLayout(const std::wstring& text, FontKind font, float size, float lineHeight)
+void CCanvas::FillHatch(const D2D1_RECT_F& rect, UINT32 color)
 {
-    ComRef<IDWriteTextFormat> format;
-    ComRef<IDWriteTextLayout> layout;
+    const float STEP = 9.0f;
+    ComRef<ID2D1BitmapBrush>& brush = m_hatches[color];
+
+    if (brush.Get() == nullptr)
+    {
+        // 빗금 한 칸을 작은 그림으로 만들어 바둑판처럼 이어 붙인다. 선을 하나씩 긋는 것보다 훨씬 빠르다.
+        // 칸의 크기가 픽셀에 딱 맞아야 이음매가 보이지 않는다.
+        UINT32 pixels = static_cast<UINT32>(std::lround(STEP * m_scale));
+        float size = pixels / m_scale;
+        ComRef<ID2D1BitmapRenderTarget> tile;
+        ComRef<ID2D1SolidColorBrush> ink;
+        ComRef<ID2D1Bitmap> bitmap;
+
+        if (FAILED(m_target->CreateCompatibleRenderTarget(D2D1::SizeF(size, size), D2D1::SizeU(pixels, pixels), tile.Put())))
+        {
+            return;
+        }
+        tile->CreateSolidColorBrush(D2D1::ColorF(color), ink.Put());
+        tile->BeginDraw();
+        tile->Clear(D2D1::ColorF(0, 0.0f));
+        for (int i = -1; i <= 1; ++i)
+        {
+            float shift = i * size;
+            tile->DrawLine(D2D1::Point2F(shift - size, size * 2.0f), D2D1::Point2F(shift + size * 2.0f, -size), ink.Get(), 2.0f);
+        }
+        tile->EndDraw();
+        tile->GetBitmap(bitmap.Put());
+
+        D2D1_BITMAP_BRUSH_PROPERTIES wrap = D2D1::BitmapBrushProperties(D2D1_EXTEND_MODE_WRAP, D2D1_EXTEND_MODE_WRAP, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+        if (bitmap.Get() == nullptr || FAILED(m_target->CreateBitmapBrush(bitmap.Get(), wrap, brush.Put())))
+        {
+            return;
+        }
+    }
+    m_target->FillRectangle(rect, brush.Get());
+}
+
+// lineHeight 가 0 이면 폭만 재는 용도라 줄 높이를 정하지 않는다
+IDWriteTextFormat* CCanvas::GetFormat(FontKind font, float size, float lineHeight)
+{
+    std::wstring key = std::to_wstring(font) + L"/" + std::to_wstring(size) + L"/" + std::to_wstring(lineHeight);
+    ComRef<IDWriteTextFormat>& format = m_formats[key];
     const std::wstring* name = &m_uiFont;
 
+    if (format.Get() != nullptr)
+    {
+        return format.Get();
+    }
     if (font == FONT_CODE)
     {
         name = &m_codeFont;
     }
     if (FAILED(m_write->CreateTextFormat(name->c_str(), nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, L"ko-kr", format.Put())))
     {
-        return layout;
+        return nullptr;
     }
 
     format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-    format->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-
-    // 한글이 섞이면 대체 글꼴의 높이가 달라 줄이 들쭉날쭉해진다. 줄 높이를 고정해 막는다.
-    format->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, lineHeight, lineHeight * 0.75f);
-    if (FAILED(m_write->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), format.Get(), WIDE, lineHeight, layout.Put())))
+    if (lineHeight > 0.0f)
     {
-        return layout;
-    }
+        format->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
 
-    if (font == FONT_CODE)
+        // 한글이 섞이면 대체 글꼴의 높이가 달라 줄이 들쭉날쭉해진다. 줄 높이를 고정해 막는다.
+        format->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, lineHeight, lineHeight * 0.75f);
+    }
+    if (font == FONT_CODE && lineHeight > 0.0f)
     {
         // 탭은 숫자 0 네 개의 폭으로 맞춘다
-        layout->SetIncrementalTabStop(MeasureText(L"0", FONT_CODE, size) * 4.0f);
+        format->SetIncrementalTabStop(MeasureText(L"0", FONT_CODE, size) * 4.0f);
+    }
+    return format.Get();
+}
+
+ComRef<IDWriteTextLayout> CCanvas::CreateLayout(const std::wstring& text, FontKind font, float size, float lineHeight)
+{
+    ComRef<IDWriteTextLayout> layout;
+    IDWriteTextFormat* format = GetFormat(font, size, lineHeight);
+
+    if (format != nullptr)
+    {
+        m_write->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), format, WIDE, std::max(lineHeight, 1.0f), layout.Put());
     }
     return layout;
 }
 
+const CCanvas::CachedText& CCanvas::GetText(const std::wstring& text, FontKind font, float size, float lineHeight)
+{
+    std::wstring key = std::to_wstring(font) + L"/" + std::to_wstring(size) + L"/" + std::to_wstring(lineHeight) + L"/" + text;
+
+    auto found = m_texts.find(key);
+    if (found != m_texts.end())
+    {
+        return found->second;
+    }
+    if (m_texts.size() > MAX_TEXTS)
+    {
+        m_texts.clear();
+    }
+
+    // 배치를 만드는 동안 탭 폭을 재느라 이 함수가 다시 불릴 수 있다. 다 만든 뒤에 넣어야 안전하다.
+    CachedText cached;
+    DWRITE_TEXT_METRICS metrics = {};
+    cached.layout = CreateLayout(text, font, size, lineHeight);
+    if (cached.layout.Get() != nullptr)
+    {
+        cached.layout->GetMetrics(&metrics);
+        cached.width = metrics.widthIncludingTrailingWhitespace;
+    }
+    m_texts[key] = cached;
+    return m_texts[key];
+}
+
 float CCanvas::MeasureText(const std::wstring& text, FontKind font, float size)
 {
-    ComRef<IDWriteTextFormat> format;
-    ComRef<IDWriteTextLayout> layout;
-    DWRITE_TEXT_METRICS metrics = {};
-    const std::wstring* name = &m_uiFont;
-
-    if (font == FONT_CODE)
-    {
-        name = &m_codeFont;
-    }
-    if (FAILED(m_write->CreateTextFormat(name->c_str(), nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, L"ko-kr", format.Put())))
-    {
-        return 0.0f;
-    }
-    if (FAILED(m_write->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), format.Get(), WIDE, 100.0f, layout.Put())))
-    {
-        return 0.0f;
-    }
-
-    layout->GetMetrics(&metrics);
-    return metrics.widthIncludingTrailingWhitespace;
+    return GetText(text, font, size, 0.0f).width;
 }
 
 void CCanvas::DrawText(const std::wstring& text, const D2D1_RECT_F& rect, FontKind font, float size, TextAlign align, UINT32 color)
 {
     float height = rect.bottom - rect.top;
     float x = rect.left;
-    ComRef<IDWriteTextLayout> layout = CreateLayout(text, font, size, height);
+    const CachedText& cached = GetText(text, font, size, height);
 
-    if (layout.Get() == nullptr)
+    if (cached.layout.Get() == nullptr)
     {
         return;
     }
     if (align != TEXT_LEFT)
     {
-        DWRITE_TEXT_METRICS metrics = {};
-        layout->GetMetrics(&metrics);
-
-        float space = rect.right - rect.left - metrics.width;
+        float space = rect.right - rect.left - cached.width;
         if (align == TEXT_CENTER)
         {
             space /= 2.0f;
@@ -287,7 +360,7 @@ void CCanvas::DrawText(const std::wstring& text, const D2D1_RECT_F& rect, FontKi
     float wanted = height / 2.0f + size * 0.36f;
 
     PushClip(rect);
-    m_target->DrawTextLayout(D2D1::Point2F(x, rect.top + wanted - baseline), layout.Get(), GetBrush(color));
+    m_target->DrawTextLayout(D2D1::Point2F(x, rect.top + wanted - baseline), cached.layout.Get(), GetBrush(color));
     PopClip();
 }
 

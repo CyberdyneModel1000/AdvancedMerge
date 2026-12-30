@@ -122,6 +122,7 @@ private:
 
     void BuildItems();
     void BuildCommentStates();
+    void UpdateCommentStates(int row);
     void LimitScroll();
     float GetViewHeight() const;
     float GetDetailHeight() const;
@@ -146,7 +147,9 @@ private:
     void ShowRow(int row);
     void SelectHunk(int hunk);
     void SelectRow(int row);
+    int GetMapRow(float y) const;
     void ScrollToMap(float y);
+    void GetShownRows(int& begin, int& end) const;
 
     void KeepUnfolded();
     void Unfold(int row);
@@ -162,7 +165,6 @@ private:
     void DrawCodeMap(const D2D1_RECT_F& map);
     void DrawPane(Side side);
     void DrawItem(Side side, int item, const D2D1_RECT_F& pane, float top);
-    void DrawGap(const D2D1_RECT_F& rect);
     void DrawMiddle();
     void DrawCopyButtons(int hunk, float center);
     void DrawDetail();
@@ -195,6 +197,12 @@ private:
     std::vector<bool> m_inComment[SIDE_COUNT];
 
     std::unordered_map<int, CachedLine> m_cache[SIDE_COUNT];
+
+    // 아래 상세 줄에 보이는 현재 줄
+    CachedLine m_detail[SIDE_COUNT];
+    int m_detailRow = -1;
+    int m_detailRevision = -1;
+
     int m_revision = -1;
     int m_longest = 0;
 

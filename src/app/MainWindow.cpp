@@ -44,7 +44,8 @@ enum TimerId
     // 입력이 잠깐 멈췄는지 확인한다
     TIMER_IDLE,
     TIMER_MESSAGE,
-    TIMER_TIP
+    TIMER_TIP,
+    TIMER_REST
 };
 
 static COLORREF ToColorRef(UINT32 color)
@@ -115,7 +116,7 @@ static void SetDarkMenus(bool dark)
 CMainWindow::CMainWindow() : m_ui(m_canvas, m_settings)
 {
     LoadSettings(m_settings);
-    m_diffGrid.columns = { { L"종류", 90.0f, false }, { L"왼쪽 줄", 70.0f, false }, { L"오른쪽 줄", 78.0f, false }, { L"내용", 0.0f, true } };
+    m_diffGrid.columns = { { L"종류", 90.0f, false }, { L"왼쪽 줄", 104.0f, false }, { L"오른쪽 줄", 104.0f, false }, { L"내용", 0.0f, true } };
     m_findGrid.columns = { { L"위치", 130.0f, false }, { L"내용", 0.0f, true } };
     m_recentGrid.columns = { { L"", 0.0f, false } };
 }
@@ -148,6 +149,11 @@ Settings& CMainWindow::GetSettings()
 void CMainWindow::Redraw()
 {
     InvalidateRect(m_window, nullptr, FALSE);
+}
+
+void CMainWindow::StartRest()
+{
+    SetTimer(m_window, TIMER_REST, 2000, nullptr);
 }
 
 void CMainWindow::SetMessage(const std::wstring& text)
@@ -465,6 +471,15 @@ LRESULT CMainWindow::OnMessage(UINT message, WPARAM wp, LPARAM lp)
             KillTimer(m_window, TIMER_MESSAGE);
             m_message.clear();
             Redraw();
+        }
+        if (wp == TIMER_REST)
+        {
+            // 그 사이에 다른 탭으로 옮겼을 수도 있으므로 모두 부른다. 바뀐 것이 없는 탭은 아무 일도 하지 않는다.
+            KillTimer(m_window, TIMER_REST);
+            for (const std::unique_ptr<CPage>& item : m_pages)
+            {
+                item->OnRest();
+            }
         }
         if (wp == TIMER_TIP)
         {
@@ -1147,7 +1162,12 @@ void CMainWindow::UpdateTitle()
         }
         title += GetPage()->GetTitle() + L" - ";
     }
-    SetWindowTextW(m_window, (title + APP_NAME).c_str());
+    title += APP_NAME;
+    if (title != m_title)
+    {
+        m_title = title;
+        SetWindowTextW(m_window, title.c_str());
+    }
 }
 
 void CMainWindow::UpdatePathBoxes()
@@ -1439,7 +1459,7 @@ void CMainWindow::OnPaint()
 
         // 화면 내용이 바뀌었으면 아래 목록도 맞춘다
         CFilePage* file = GetFilePage();
-        if (file != nullptr && (m_gridPage != file->id || m_gridRevision != file->GetRevision()))
+        if (file != nullptr && (m_gridPage != file->id || m_gridRevision != file->GetRevision()) && !file->GetDocument().NeedsCompare())
         {
             m_gridPage = file->id;
             m_gridRevision = file->GetRevision();
@@ -3040,7 +3060,7 @@ void CMainWindow::OnCommand(int command, int value)
         }
         return;
     case CMD_ABOUT:
-        MessageBoxW(m_window, L"AdvancedMerge 1.0\n코드 비교와 병합 프로그램", APP_NAME, MB_ICONINFORMATION);
+        MessageBoxW(m_window, L"AdvancedMerge 1.0.1\n코드 비교와 병합 프로그램", APP_NAME, MB_ICONINFORMATION);
         return;
     default:
         if (GetPage() != nullptr)

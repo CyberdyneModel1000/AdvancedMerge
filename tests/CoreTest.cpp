@@ -541,6 +541,105 @@ static void TestAppendCopy()
     Check(lines.size() == 4 && lines[1].text == L"R" && lines[2].text == L"L" && lines[3].text == L"3", "append copy");
 }
 
+// 줄이 빠지거나 겹치지 않고, 줄 번호와 행이 서로 맞는지
+static bool IsSound(const CDocument& document)
+{
+    for (int i = SIDE_LEFT; i < SIDE_COUNT; ++i)
+    {
+        Side side = static_cast<Side>(i);
+        int next = 0;
+        const std::vector<DiffRow>& rows = document.GetRows();
+
+        for (size_t k = 0; k < rows.size(); ++k)
+        {
+            if (rows[k].line[side] < 0)
+            {
+                continue;
+            }
+            if (rows[k].line[side] != next || document.GetRowOfLine(side, next) != static_cast<int>(k))
+            {
+                return false;
+            }
+            ++next;
+        }
+        if (next != static_cast<int>(document.GetFile(side).lines.size()))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+// 큰 파일에서는 고친 줄만 먼저 반영하고 전체 비교를 미룬다. 미룬 동안에도 행이 어긋나지 않아야 한다.
+static void TestDeferredCompare()
+{
+    CDocument document;
+    std::string left;
+    std::string right;
+    bool sound = true;
+    bool wasStale = false;
+
+    srand(7);
+    for (int i = 0; i < 40000; ++i)
+    {
+        std::string line = "value" + std::to_string(rand() % 9000) + " = call" + std::to_string(rand() % 9000) + "(a, b);\n";
+        left += line;
+        if (rand() % 20 == 0)
+        {
+            line = "changed" + line;
+        }
+        if (rand() % 40 != 0)
+        {
+            right += line;
+        }
+    }
+    document.OpenMemory(SIDE_LEFT, L"a", left);
+    document.OpenMemory(SIDE_RIGHT, L"b", right);
+
+    static const wchar_t* const texts[] = { L"x", L"\n", L"a\nb\nc", L"", L"one\n" };
+    for (int i = 0; i < 200; ++i)
+    {
+        Side side = static_cast<Side>(rand() % SIDE_COUNT);
+        int count = static_cast<int>(document.GetFile(side).lines.size());
+        TextPos begin;
+        TextPos end;
+        begin.line = rand() % (count - 5);
+        end.line = begin.line + rand() % 4;
+        if (rand() % 4 == 0)
+        {
+            TextPos caret;
+            document.Undo(side, caret);
+        }
+        else
+        {
+            document.EditText(side, begin, end, texts[rand() % 5], false);
+        }
+        wasStale = wasStale || document.NeedsCompare();
+        sound = sound && IsSound(document);
+    }
+    Check(sound, "deferred rows");
+    Check(wasStale, "deferred used");
+
+    // 미룬 비교를 마친 결과는 처음부터 비교한 것과 같아야 한다
+    document.CompareNow();
+    std::vector<DiffRow> rows = document.GetRows();
+    document.SetOptions(document.GetOptions());
+    bool same = rows.size() == document.GetRows().size();
+    for (size_t i = 0; same && i < rows.size(); ++i)
+    {
+        const DiffRow& row = document.GetRows()[i];
+        same = rows[i].kind == row.kind && rows[i].line[SIDE_LEFT] == row.line[SIDE_LEFT] && rows[i].line[SIDE_RIGHT] == row.line[SIDE_RIGHT];
+    }
+    Check(same, "deferred result");
+
+    // 비교하는 동안 내용이 바뀌면 그 결과는 버려야 한다
+    document.EditText(SIDE_LEFT, TextPos(), TextPos(), L"q", true);
+    std::shared_ptr<CompareJob> job = document.BeginCompare();
+    CDocument::RunCompare(*job);
+    document.EditText(SIDE_LEFT, TextPos(), TextPos(), L"q", true);
+    Check(!document.FinishCompare(*job) && document.NeedsCompare(), "outdated result");
+}
+
 int main()
 {
     TestRoundTrip();
@@ -552,6 +651,7 @@ int main()
     TestMerge();
     TestRenames();
     TestAppendCopy();
+    TestDeferredCompare();
     TestRandomDiff();
     TestAlignment();
     TestOptions();

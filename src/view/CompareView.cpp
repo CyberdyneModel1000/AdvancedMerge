@@ -14,6 +14,10 @@
 
 static const float MAP_WIDTH = 26.0f;
 static const float CODE_MAP_WIDTH = 104.0f;
+
+// 위치 막대에서 차이 표시와 현재 화면 사각형의 최소 높이
+static const float MIN_MARK = 2.0f;
+static const float MIN_BOX = 8.0f;
 static const float MIDDLE_NORMAL = 48.0f;
 static const float MIDDLE_RIBBON = 96.0f;
 static const float SIDE_SCROLL_HEIGHT = 12.0f;
@@ -82,6 +86,7 @@ void CCompareView::ClearCache()
 {
     m_cache[SIDE_LEFT].clear();
     m_cache[SIDE_RIGHT].clear();
+    m_detailRow = -1;
 }
 
 // 펼쳐 둔 줄을 줄 번호로 옮겨 적는다. 고친 뒤 행 번호가 달라져도 펼친 곳이 다시 접히지 않게 하기 위해서다.
@@ -113,6 +118,7 @@ void CCompareView::Update()
         m_revision = m_document.GetRevision();
         m_cache[SIDE_LEFT].erase(quickRow);
         m_cache[SIDE_RIGHT].erase(quickRow);
+        UpdateCommentStates(quickRow);
     }
     else if (m_revision != m_document.GetRevision())
     {
@@ -243,6 +249,29 @@ void CCompareView::BuildItems()
 }
 
 // 여러 줄 주석은 앞줄을 읽어야 알 수 있으므로 파일이 바뀔 때 한 번 훑어 둔다
+// 가로 스크롤 범위를 정하기 위한 어림값. 한글은 영문 두 글자 폭으로 센다.
+static int GetTextWidth(const std::wstring& text)
+{
+    int width = 0;
+
+    for (size_t k = 0; k < text.size() && k < MAX_SHOWN; ++k)
+    {
+        if (text[k] == L'\t')
+        {
+            width += 4;
+        }
+        else if (text[k] >= 0x1100)
+        {
+            width += 2;
+        }
+        else
+        {
+            ++width;
+        }
+    }
+    return width;
+}
+
 void CCompareView::BuildCommentStates()
 {
     m_longest = 0;
@@ -257,31 +286,47 @@ void CCompareView::BuildCommentStates()
         for (size_t i = 0; i < file.lines.size(); ++i)
         {
             const std::wstring& text = file.lines[i].text;
-            int width = 0;
 
             m_inComment[side][i] = inComment;
-            if (isCode)
+            if (isCode && (inComment || text.find(L"/*") != std::wstring::npos))
             {
+                // 여러 줄 주석과 상관없는 줄은 상태가 바뀔 수 없으므로 읽지 않는다
                 ParseSyntax(text, inComment);
             }
+            m_longest = std::max(m_longest, GetTextWidth(text));
+        }
+    }
+}
 
-            // 가로 스크롤 범위를 정하기 위한 어림값. 한글은 영문 두 글자 폭으로 센다.
-            for (size_t k = 0; k < text.size() && k < MAX_SHOWN; ++k)
+// 한 줄만 바뀌었을 때 주석 상태를 고친다. 다음 줄의 상태가 전과 같아지면 그 아래는 볼 필요가 없다.
+void CCompareView::UpdateCommentStates(int row)
+{
+    for (int side = SIDE_LEFT; side < SIDE_COUNT; ++side)
+    {
+        const CTextFile& file = m_document.GetFile(static_cast<Side>(side));
+        int line = m_document.GetRows()[row].line[side];
+        int count = static_cast<int>(file.lines.size());
+
+        if (line < 0 || line >= count)
+        {
+            continue;
+        }
+        m_longest = std::max(m_longest, GetTextWidth(file.lines[line].text));
+        if (!IsCodeFile(file.GetPath()))
+        {
+            continue;
+        }
+
+        bool inComment = m_inComment[side][line];
+        for (int i = line; i + 1 < count; ++i)
+        {
+            ParseSyntax(file.lines[i].text, inComment);
+            if (m_inComment[side][i + 1] == inComment)
             {
-                if (text[k] == L'\t')
-                {
-                    width += 4;
-                }
-                else if (text[k] >= 0x1100)
-                {
-                    width += 2;
-                }
-                else
-                {
-                    ++width;
-                }
+                break;
             }
-            m_longest = std::max(m_longest, width);
+            m_inComment[side][i + 1] = inComment;
+            m_cache[side].erase(m_document.GetRowOfLine(static_cast<Side>(side), i + 1));
         }
     }
 }
@@ -1186,20 +1231,96 @@ void CCompareView::MoveCurrentRow(int amount)
     LimitScroll();
 }
 
-void CCompareView::ScrollToMap(float y)
+// 위치 막대의 한 지점이 가리키는 행. 비교한 것이 없으면 -1
+// 긴 파일에서는 막대의 1픽셀이 수십 줄이라 눈으로 정확히 맞출 수 없다. 표시된 차이 위를 짚으면 그 차이로 맞춰 준다.
+int CCompareView::GetMapRow(float y) const
 {
+    const float REACH = 3.0f;
     D2D1_RECT_F map = GetMapRect();
     int rowCount = static_cast<int>(m_document.GetRows().size());
+    float height = map.bottom - map.top;
+    float lineHeight = m_settings.GetLineHeight();
 
     if (rowCount == 0)
+    {
+        return -1;
+    }
+
+    float ratio = std::clamp((y - map.top) / height, 0.0f, 1.0f);
+    int row = std::min(rowCount - 1, static_cast<int>(ratio * rowCount));
+    if (rowCount > height)
+    {
+        float best = REACH;
+        for (const Hunk& hunk : m_document.GetHunks())
+        {
+            float top = map.top + hunk.rowBegin * height / rowCount;
+            float bottom = std::max(top + MIN_MARK, map.top + hunk.rowEnd * height / rowCount);
+            float distance = std::max({ 0.0f, top - y, y - bottom });
+            int size = hunk.rowEnd - hunk.rowBegin;
+            if (hunk.kind == ROW_MINOR || distance >= best || size * lineHeight > GetViewHeight())
+            {
+                continue;
+            }
+            best = distance;
+            row = hunk.rowBegin + size / 2;
+        }
+    }
+
+    return row;
+}
+
+// 위치 막대에서 짚은 곳을 화면 가운데로 가져온다
+void CCompareView::ScrollToMap(float y)
+{
+    int row = GetMapRow(y);
+
+    if (row < 0)
     {
         return;
     }
 
-    float ratio = std::clamp((y - map.top) / (map.bottom - map.top), 0.0f, 1.0f);
-    int item = FindItem(static_cast<int>(ratio * (rowCount - 1)));
-    m_scroll = item * m_settings.GetLineHeight() - GetViewHeight() / 2.0f;
+    // 연결 띠에서는 좌우의 같은 줄이 위에서 3분의 1 지점에서 만난다. 그 자리에 놓아야 양쪽이 함께 보인다.
+    float place = 0.5f;
+    if (m_settings.style == STYLE_RIBBON)
+    {
+        place = 1.0f / 3.0f;
+    }
+    m_scroll = (FindItem(row) + 0.5f) * m_settings.GetLineHeight() - GetViewHeight() * place;
     LimitScroll();
+}
+
+// 지금 화면에 보이는 첫 행과, 마지막 행의 다음 행
+void CCompareView::GetShownRows(int& begin, int& end) const
+{
+    float lineHeight = m_settings.GetLineHeight();
+    int rowCount = static_cast<int>(m_document.GetRows().size());
+
+    begin = rowCount;
+    end = 0;
+    for (int side = SIDE_LEFT; side < SIDE_COUNT; ++side)
+    {
+        // 연결 띠에서는 좌우가 따로 움직이므로 양쪽에 보이는 범위를 합친다
+        float scroll = GetSideScroll(static_cast<Side>(side));
+        int total = static_cast<int>(m_items.size());
+        if (m_settings.style == STYLE_RIBBON)
+        {
+            total = static_cast<int>(m_sideItems[side].size());
+        }
+        if (total == 0)
+        {
+            continue;
+        }
+
+        int first = std::clamp(static_cast<int>(scroll / lineHeight), 0, total - 1);
+        int last = std::clamp(static_cast<int>(std::ceil((scroll + GetViewHeight()) / lineHeight)) - 1, first, total - 1);
+        if (m_settings.style == STYLE_RIBBON)
+        {
+            first = m_sideItems[side][first];
+            last = m_sideItems[side][last];
+        }
+        begin = std::min(begin, m_items[first].row);
+        end = std::max(end, m_items[last].row + std::max(1, m_items[last].folded));
+    }
 }
 
 ViewAction CCompareView::OnMouseDown(float x, float y, int clicks, bool shift)
@@ -1426,22 +1547,6 @@ void CCompareView::DrawPane(Side side)
     m_canvas.PopClip();
 }
 
-// 그 쪽에 줄이 없는 자리를 빗금으로 채운다. 화면 좌표에 맞춰 그어야 이어진 여러 줄의 빗금이 끊기지 않는다.
-void CCompareView::DrawGap(const D2D1_RECT_F& rect)
-{
-    const float STEP = 9.0f;
-    UINT32 color = m_settings.GetTheme().gap;
-    float height = rect.bottom - rect.top;
-    float start = std::floor((rect.left + rect.top) / STEP) * STEP;
-
-    m_canvas.PushClip(rect);
-    for (float c = start; c < rect.right + rect.bottom; c += STEP)
-    {
-        m_canvas.DrawLine(c - rect.bottom, rect.bottom, c - rect.bottom + height, rect.top, color, 2.0f);
-    }
-    m_canvas.PopClip();
-}
-
 void CCompareView::DrawItem(Side side, int index, const D2D1_RECT_F& pane, float top)
 {
     static const wchar_t* const symbols[] = { L"", L"~", L"+", L"-", L"\x00B7" };
@@ -1461,7 +1566,7 @@ void CCompareView::DrawItem(Side side, int index, const D2D1_RECT_F& pane, float
     int line = row.line[side];
     if (line < 0)
     {
-        DrawGap(rect);
+        m_canvas.FillHatch(rect, theme.gap);
     }
     else
     {
@@ -1805,7 +1910,10 @@ void CCompareView::DrawMap()
         return;
     }
 
-    // 작은 차이도 보이도록 최소 2픽셀로 그린다. 무시한 차이를 먼저 그려 중요한 차이에 덮이게 한다.
+    // 차이가 수천 개면 하나씩 칠하는 데만 오래 걸린다. 픽셀 줄마다 색을 먼저 정하고, 같은 색이 이어지면 한 번에 칠한다.
+    // 작은 차이도 보이도록 최소 높이를 두고, 무시한 차이를 먼저 적어 중요한 차이에 덮이게 한다.
+    int pixels = std::max(1, static_cast<int>(height));
+    std::vector<int> colors(pixels, -1);
     for (int pass = 0; pass < 2; ++pass)
     {
         for (const Hunk& hunk : hunks)
@@ -1816,18 +1924,38 @@ void CCompareView::DrawMap()
                 continue;
             }
 
-            float top = map.top + hunk.rowBegin / rowCount * height;
-            float bottom = std::max(top + 2.0f, map.top + hunk.rowEnd / rowCount * height);
-            UINT32 color = theme.wordColor[GetDiffColor(hunk.kind)];
+            int from = std::min(pixels - 1, static_cast<int>(hunk.rowBegin / rowCount * height));
+            int to = std::max(from + static_cast<int>(MIN_MARK), static_cast<int>(std::ceil(hunk.rowEnd / rowCount * height)));
+            for (int k = from; k < to && k < pixels; ++k)
+            {
+                colors[k] = GetDiffColor(hunk.kind);
+            }
+        }
+    }
+    for (int from = 0; from < pixels; )
+    {
+        int to = from + 1;
+        while (to < pixels && colors[to] == colors[from])
+        {
+            ++to;
+        }
+        if (colors[from] >= 0)
+        {
+            float top = map.top + from;
+            float bottom = map.top + to;
+            UINT32 color = theme.wordColor[colors[from]];
             if (m_settings.codeMap)
             {
                 // 코드 모양이 위에 겹치므로 옅은 색으로 깔고 왼쪽 끝만 진하게 한다
-                m_canvas.FillRect(D2D1::RectF(map.left + 9.0f, top, map.right - 7.0f, bottom), theme.lineColor[GetDiffColor(hunk.kind)]);
+                m_canvas.FillRect(D2D1::RectF(map.left + 9.0f, top, map.right - 7.0f, bottom), theme.lineColor[colors[from]]);
                 m_canvas.FillRect(D2D1::RectF(map.left + 5.0f, top, map.left + 9.0f, bottom), color);
-                continue;
             }
-            m_canvas.FillRect(D2D1::RectF(map.left + 5.0f, top, map.right - 5.0f, bottom), color);
+            else
+            {
+                m_canvas.FillRect(D2D1::RectF(map.left + 5.0f, top, map.right - 5.0f, bottom), color);
+            }
         }
+        from = to;
     }
     if (m_settings.codeMap)
     {
@@ -1844,15 +1972,18 @@ void CCompareView::DrawMap()
         }
     }
 
-    float lineHeight = m_settings.GetLineHeight();
-    int lastItem = static_cast<int>(m_items.size()) - 1;
-    int first = std::clamp(static_cast<int>(m_scroll / lineHeight), 0, lastItem);
-    int last = std::clamp(static_cast<int>((m_scroll + GetViewHeight()) / lineHeight), 0, lastItem);
-    float top = map.top + m_items[first].row / rowCount * height;
-    float bottom = map.top + (m_items[last].row + 1) / rowCount * height;
-    if (bottom < top + 8.0f)
+    int begin = 0;
+    int end = 0;
+    GetShownRows(begin, end);
+    float top = map.top + begin / rowCount * height;
+    float bottom = map.top + end / rowCount * height;
+
+    // 긴 파일에서는 사각형이 실제 범위보다 커진다. 위아래로 똑같이 늘리고, 진짜 범위는 오른쪽에 칠해 보여 준다.
+    m_canvas.FillRect(D2D1::RectF(map.right - 5.0f, top, map.right - 2.0f, std::max(bottom, top + 1.0f)), theme.accent);
+    if (bottom - top < MIN_BOX)
     {
-        bottom = top + 8.0f;
+        top = std::clamp((top + bottom - MIN_BOX) / 2.0f, map.top, map.bottom - MIN_BOX);
+        bottom = top + MIN_BOX;
     }
     m_canvas.FrameRound(D2D1::RectF(map.left + 1.0f, top, map.right - 2.0f, bottom), 3.0f, theme.accent, 2.0f);
 
@@ -1925,7 +2056,7 @@ void CCompareView::DrawMapTip()
     }
 
     float ratio = std::clamp((m_mouseY - map.top) / (map.bottom - map.top), 0.0f, 1.0f);
-    size_t index = static_cast<size_t>(ratio * (rows.size() - 1));
+    int index = GetMapRow(m_mouseY);
     const DiffRow& row = rows[index];
     std::wstring text;
 
@@ -2003,7 +2134,14 @@ void CCompareView::DrawDetail()
             continue;
         }
 
-        CachedLine line = MakeLine(side, m_currentRow, m_settings.GetFontSize() + 1.0f, LINE);
+        if (m_detailRow != m_currentRow || m_detailRevision != m_revision)
+        {
+            m_detail[SIDE_LEFT] = MakeLine(SIDE_LEFT, m_currentRow, m_settings.GetFontSize() + 1.0f, LINE);
+            m_detail[SIDE_RIGHT] = MakeLine(SIDE_RIGHT, m_currentRow, m_settings.GetFontSize() + 1.0f, LINE);
+            m_detailRow = m_currentRow;
+            m_detailRevision = m_revision;
+        }
+        const CachedLine& line = m_detail[side];
         float left = detail.left + 70.0f;
         m_canvas.PushClip(D2D1::RectF(left, top, detail.right, top + LINE));
         for (const D2D1_RECT_F& word : line.words)

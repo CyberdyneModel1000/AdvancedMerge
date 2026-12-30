@@ -4,6 +4,8 @@
 
 #include "Recovery.h"
 
+#include <thread>
+
 #include "../core/Report.h"
 
 #include <algorithm>
@@ -18,6 +20,9 @@ static Side GetOther(Side side)
     }
     return SIDE_LEFT;
 }
+
+// 비교가 이 시간(ms)보다 오래 걸리면 뒤쪽 스레드에 맡긴다
+static const int QUICK_COMPARE = 4;
 
 CFilePage::CFilePage(IHost& host) : CPage(host), m_view(host.GetCanvas(), m_document, host.GetSettings())
 {
@@ -233,11 +238,8 @@ void CFilePage::AfterChange()
     m_hitRevision = m_document.GetRevision();
     m_view.SetHits(&m_hits);
 
-    // 글자를 치는 동안에는 미루고 입력이 멈춘 뒤 OnIdle 에서 적는다
-    if (!m_document.NeedsCompare())
-    {
-        UpdateRecovery();
-    }
+    // 복구 파일은 손을 뗀 뒤 OnRest 에서 적는다. 디스크에 쓰는 동안 입력이 막히지 않게 하기 위해서다.
+    m_host.StartRest();
     m_host.Redraw();
 }
 
@@ -407,13 +409,60 @@ bool CFilePage::OnBlink()
 // 글자를 치는 동안에는 그 줄만 갱신하고, 잠깐 멈추면 전체를 다시 맞춘다
 void CFilePage::OnIdle()
 {
+    if (m_document.NeedsCompare() && m_document.GetCompareTime() > QUICK_COMPARE)
+    {
+        StartCompare();
+        return;
+    }
     if (m_document.NeedsCompare() || m_hitRevision != m_document.GetRevision())
     {
-        DWORD begin = GetTickCount();
         m_document.CompareNow();
-        m_compareTime = static_cast<int>(GetTickCount() - begin);
+        m_compareTime = m_document.GetCompareTime();
         AfterChange();
     }
+}
+
+// 뒤쪽 스레드에서 비교한다. 화면은 그동안에도 입력을 받는다.
+void CFilePage::StartCompare()
+{
+    if (m_job != nullptr)
+    {
+        return;
+    }
+    m_job = m_document.BeginCompare();
+    std::thread(RunCompareThread, m_job, m_host.GetWindow(), id).detach();
+}
+
+void CFilePage::RunCompareThread(std::shared_ptr<CompareJob> job, HWND window, int page)
+{
+    // 화면이 먼저 닫혀도 되도록 복사해 온 내용만 만지고, 끝나면 메시지로 알린다
+    CDocument::RunCompare(*job);
+    PostMessageW(window, WM_PAGE_RESULT, page, 0);
+}
+
+void CFilePage::OnResult()
+{
+    std::shared_ptr<CompareJob> job = m_job;
+
+    if (job == nullptr)
+    {
+        return;
+    }
+    m_job.reset();
+    if (m_document.FinishCompare(*job))
+    {
+        m_compareTime = job->time;
+        AfterChange();
+    }
+    else if (m_document.NeedsCompare())
+    {
+        // 비교하는 동안 또 고쳤다
+        StartCompare();
+    }
+}
+
+void CFilePage::OnRest()
+{
     UpdateRecovery();
 }
 
@@ -485,6 +534,7 @@ void CFilePage::CopyRows(Side from)
     int end = 0;
 
     m_document.CompareNow();
+    m_view.Update();
     m_view.GetSelectedRows(begin, end);
     m_document.CopyRows(begin, end, from);
 }

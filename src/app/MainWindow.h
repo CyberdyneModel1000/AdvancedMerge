@@ -56,6 +56,7 @@ public:
     CUi& GetUi() override;
     Settings& GetSettings() override;
     void Redraw() override;
+    void StartRest() override;
     void SetMessage(const std::wstring& text) override;
     void OpenPair(const std::wstring& left, const std::wstring& right) override;
     void OpenMemoryPair(const std::wstring& name, const std::string& left, const std::string& right) override;
@@ -230,6 +231,7 @@ private:
     float m_mouseX = 0.0f;
     float m_mouseY = 0.0f;
     int m_exitCode = 0;
+    std::wstring m_title;
     bool m_endWithTab = false;
     OpenRequest m_request;
 };

@@ -113,6 +113,9 @@ public:
     // 화살표. direction 이 1 이면 오른쪽, -1 이면 왼쪽을 가리킨다.
     void DrawArrow(float x, float y, int direction, UINT32 color);
 
+    // 빗금으로 채운다. 화면 좌표에 맞춰 칠하므로 이어 붙인 칸 사이에서 빗금이 끊기지 않는다.
+    void FillHatch(const D2D1_RECT_F& rect, UINT32 color);
+
     void DrawText(const std::wstring& text, const D2D1_RECT_F& rect, FontKind font, float size, TextAlign align, UINT32 color);
     void DrawLayout(IDWriteTextLayout* layout, float x, float y, UINT32 color);
     float MeasureText(const std::wstring& text, FontKind font, float size);
@@ -128,7 +131,16 @@ public:
     D2D1_SIZE_F GetSize() const;
 
 private:
+    // 한 번 만든 글자 배치와 그 폭
+    struct CachedText
+    {
+        ComRef<IDWriteTextLayout> layout;
+        float width = 0.0f;
+    };
+
     void ChooseFonts();
+    IDWriteTextFormat* GetFormat(FontKind font, float size, float lineHeight);
+    const CachedText& GetText(const std::wstring& text, FontKind font, float size, float lineHeight);
     bool HasFont(IDWriteFontCollection* fonts, const wchar_t* name) const;
 
     HWND m_window = nullptr;
@@ -137,6 +149,12 @@ private:
     ComRef<IDWriteFactory> m_write;
     ComRef<ID2D1HwndRenderTarget> m_target;
     std::unordered_map<UINT32, ComRef<ID2D1SolidColorBrush>> m_brushes;
+    std::unordered_map<UINT32, ComRef<ID2D1BitmapBrush>> m_hatches;
+
+    // 메뉴나 줄 번호처럼 거의 바뀌지 않는 글자를 매번 새로 배치하면 글자를 칠 때 버벅인다.
+    // 만든 것을 두었다가 다시 쓰고, 너무 많아지면 한꺼번에 버린다.
+    std::unordered_map<std::wstring, ComRef<IDWriteTextFormat>> m_formats;
+    std::unordered_map<std::wstring, CachedText> m_texts;
     std::wstring m_uiFont;
     std::wstring m_codeFont;
 };

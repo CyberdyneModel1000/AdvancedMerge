@@ -5,8 +5,12 @@
 #include "Syntax.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cwctype>
 #include <regex>
+
+// 비교가 이 시간(ms) 안에 끝나는 파일은 화면을 멈추고 비교해도 느껴지지 않는다
+static const int FAST_COMPARE = 4;
 
 static Side GetOtherSide(Side side)
 {
@@ -84,51 +88,110 @@ const DiffOptions& CDocument::GetOptions() const
 
 void CDocument::Compare()
 {
-    std::vector<std::wstring> texts[SIDE_COUNT];
+    std::shared_ptr<CompareJob> job = BeginCompare();
 
     ++m_revision;
     m_quickRow = -1;
     m_stale = false;
-    m_rows.clear();
-    m_hunks.clear();
-    m_rowOfLine[SIDE_LEFT].assign(m_files[SIDE_LEFT].lines.size(), 0);
-    m_rowOfLine[SIDE_RIGHT].assign(m_files[SIDE_RIGHT].lines.size(), 0);
-
-    for (int side = SIDE_LEFT; side < SIDE_COUNT; ++side)
-    {
-        texts[side].reserve(m_files[side].lines.size());
-        for (const TextLine& line : m_files[side].lines)
-        {
-            texts[side].push_back(line.text);
-        }
-    }
 
     // 한쪽만 열린 동안에는 모든 줄이 추가나 삭제로 칠해지므로, 비교하지 않고 내용만 보여 준다
     if (!m_open[SIDE_LEFT] || !m_open[SIDE_RIGHT])
     {
         for (int side = SIDE_LEFT; side < SIDE_COUNT; ++side)
         {
-            for (size_t i = 0; i < texts[side].size(); ++i)
+            for (size_t i = 0; i < m_files[side].lines.size(); ++i)
             {
                 DiffRow row;
                 row.line[side] = static_cast<int>(i);
-                m_rowOfLine[side][i] = static_cast<int>(m_rows.size());
-                m_rows.push_back(row);
+                job->rows.push_back(row);
             }
         }
+        m_rows.swap(job->rows);
+        m_hunks.clear();
+        BuildLineIndex();
         return;
     }
 
+    RunCompare(*job);
+    m_compareTime = job->time;
+    SetRows(job->rows);
+}
+
+std::shared_ptr<CompareJob> CDocument::BeginCompare() const
+{
+    std::shared_ptr<CompareJob> job = std::make_shared<CompareJob>();
+
+    for (int side = SIDE_LEFT; side < SIDE_COUNT; ++side)
+    {
+        job->texts[side].reserve(m_files[side].lines.size());
+        for (const TextLine& line : m_files[side].lines)
+        {
+            job->texts[side].push_back(line.text);
+        }
+    }
+
     // 주석 규칙은 C 계열 코드에만 맞는다. 일반 글에서 // 뒤를 지우면 인터넷 주소까지 사라진다.
-    DiffOptions options = m_options;
+    job->options = m_options;
     if (!IsCodeFile(m_files[SIDE_LEFT].GetPath()) && !IsCodeFile(m_files[SIDE_RIGHT].GetPath()))
     {
-        options.ignoreComment = false;
+        job->options.ignoreComment = false;
     }
-    m_rows = m_engine.Compare(texts[SIDE_LEFT], texts[SIDE_RIGHT], options);
-    for (size_t i = 0; i < m_rows.size(); ++i)
+    job->revision = m_revision;
+    return job;
+}
+
+void CDocument::RunCompare(CompareJob& job)
+{
+    CDiffEngine engine;
+    auto begin = std::chrono::steady_clock::now();
+
+    job.rows = engine.Compare(job.texts[SIDE_LEFT], job.texts[SIDE_RIGHT], job.options);
+    job.time = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - begin).count());
+}
+
+static bool IsSameRow(const DiffRow& a, const DiffRow& b)
+{
+    return a.kind == b.kind && a.line[SIDE_LEFT] == b.line[SIDE_LEFT] && a.line[SIDE_RIGHT] == b.line[SIDE_RIGHT] && a.moved == b.moved;
+}
+
+bool CDocument::FinishCompare(CompareJob& job)
+{
+    if (!m_stale || job.revision != m_revision)
     {
-        for (int side = SIDE_LEFT; side < SIDE_COUNT; ++side)
+        return false;
+    }
+    m_stale = false;
+    m_compareTime = job.time;
+
+    // 글자를 치는 동안에는 짝이 그대로인 경우가 대부분이다. 그때는 화면이 만들어 둔 것을 버리지 않게 한다.
+    if (m_rows.size() == job.rows.size() && std::equal(m_rows.begin(), m_rows.end(), job.rows.begin(), IsSameRow))
+    {
+        return true;
+    }
+    ++m_revision;
+    m_quickRow = -1;
+    SetRows(job.rows);
+    return true;
+}
+
+int CDocument::GetCompareTime() const
+{
+    return m_compareTime;
+}
+
+void CDocument::SetRows(std::vector<DiffRow>& rows)
+{
+    m_rows.swap(rows);
+    BuildLineIndex();
+    BuildHunks();
+}
+
+void CDocument::BuildLineIndex()
+{
+    for (int side = SIDE_LEFT; side < SIDE_COUNT; ++side)
+    {
+        m_rowOfLine[side].assign(m_files[side].lines.size(), 0);
+        for (size_t i = 0; i < m_rows.size(); ++i)
         {
             if (m_rows[i].line[side] >= 0)
             {
@@ -136,7 +199,87 @@ void CDocument::Compare()
             }
         }
     }
-    BuildHunks();
+}
+
+// 바뀐 줄을 앞에서부터 하나씩 원래 행에 앉힌다. 남는 줄은 새 행으로 넣고, 없어진 줄은 자리를 비운다.
+void CDocument::SpliceRows(Side side, int begin, int oldCount, int newCount)
+{
+    Side other = GetOtherSide(side);
+    std::vector<DiffRow> rows;
+    RowKind addedKind = ROW_ADDED;
+    RowKind removedKind = ROW_REMOVED;
+    int next = 0;
+
+    if (side == SIDE_LEFT)
+    {
+        addedKind = ROW_REMOVED;
+        removedKind = ROW_ADDED;
+    }
+
+    DiffRow added;
+    added.kind = addedKind;
+    added.line[side] = 0;
+    rows.reserve(m_rows.size() + newCount);
+    for (const DiffRow& old : m_rows)
+    {
+        DiffRow row = old;
+        int line = old.line[side];
+        int index = line - begin;
+
+        // 지운 줄 없이 끼워 넣기만 했으면 그 자리의 줄 앞에 놓는다
+        if (oldCount == 0 && index == 0)
+        {
+            rows.insert(rows.end(), newCount, added);
+        }
+        if (line >= 0 && index >= newCount && index < oldCount)
+        {
+            row.line[side] = -1;
+            row.kind = removedKind;
+            if (row.line[other] < 0)
+            {
+                continue;
+            }
+        }
+        rows.push_back(row);
+        if (line >= 0 && oldCount > 0 && index == oldCount - 1 && newCount > oldCount)
+        {
+            rows.insert(rows.end(), newCount - oldCount, added);
+        }
+    }
+    if (oldCount == 0 && begin >= static_cast<int>(m_rowOfLine[side].size()))
+    {
+        rows.insert(rows.end(), newCount, added);
+    }
+
+    // 줄 번호를 처음부터 다시 매기고, 내용이 바뀐 행은 종류도 다시 정한다
+    for (DiffRow& row : rows)
+    {
+        if (row.line[side] < 0)
+        {
+            continue;
+        }
+        row.line[side] = next;
+        ++next;
+        if (row.line[other] >= 0 && row.line[side] >= begin && row.line[side] < begin + newCount)
+        {
+            row.kind = CDiffEngine::GetPairKind(m_files[SIDE_LEFT].lines[row.line[SIDE_LEFT]].text, m_files[SIDE_RIGHT].lines[row.line[SIDE_RIGHT]].text, m_options);
+        }
+    }
+    SetRows(rows);
+}
+
+// 비교가 금방 끝나는 파일이면 바로 하고, 오래 걸리는 파일이면 행만 맞춰 두고 입력이 멈춘 뒤로 미룬다
+void CDocument::AfterLineChange(Side side, int begin, int oldCount, int newCount)
+{
+    if (m_compareTime <= FAST_COMPARE || !m_open[SIDE_LEFT] || !m_open[SIDE_RIGHT])
+    {
+        Compare();
+        return;
+    }
+    SpliceRows(side, begin, oldCount, newCount);
+    ++m_revision;
+    m_quickRow = -1;
+    m_stale = true;
 }
 
 // 이어진 다른 행을 묶음으로 만든다
@@ -226,6 +369,12 @@ void CDocument::ReplaceLines(Side side, int begin, const std::vector<TextLine>& 
 {
     std::vector<TextLine>& lines = m_files[side].lines;
 
+    if (from.size() == to.size())
+    {
+        // 줄 수가 같으면 뒤의 줄을 밀지 않아도 된다
+        std::copy(to.begin(), to.end(), lines.begin() + begin);
+        return;
+    }
     lines.erase(lines.begin() + begin, lines.begin() + begin + from.size());
     lines.insert(lines.begin() + begin, to.begin(), to.end());
 
@@ -302,13 +451,40 @@ void CDocument::CopyRange(const Hunk& range, Side from, bool append)
 
 void CDocument::CopyHunk(int index, Side from, bool append)
 {
-    CompareNow();
     if (index < 0 || index >= static_cast<int>(m_hunks.size()))
     {
         return;
     }
+    if (m_stale)
+    {
+        // 미뤄 둔 비교를 하면 묶음의 번호가 달라질 수 있다. 고른 묶음을 줄 번호로 다시 찾는다.
+        Hunk wanted = m_hunks[index];
+        CompareNow();
+        index = FindSameHunk(wanted);
+        if (index < 0)
+        {
+            return;
+        }
+    }
     CopyRange(m_hunks[index], from, append);
     Compare();
+}
+
+int CDocument::FindSameHunk(const Hunk& wanted) const
+{
+    for (size_t i = 0; i < m_hunks.size(); ++i)
+    {
+        for (int side = SIDE_LEFT; side < SIDE_COUNT; ++side)
+        {
+            int begin = std::max(wanted.lineBegin[side], m_hunks[i].lineBegin[side]);
+            int end = std::min(wanted.lineEnd[side], m_hunks[i].lineEnd[side]);
+            if (begin < end)
+            {
+                return static_cast<int>(i);
+            }
+        }
+    }
+    return -1;
 }
 
 void CDocument::CopyRows(int begin, int end, Side from)
@@ -481,7 +657,7 @@ TextPos CDocument::EditText(Side side, TextPos begin, TextPos end, const std::ws
                 *line += shift;
             }
         }
-        Compare();
+        AfterLineChange(side, edit.begin, static_cast<int>(edit.before.size()), static_cast<int>(edit.after.size()));
         return caret;
     }
 
@@ -507,7 +683,9 @@ void CDocument::CompareNow()
 {
     if (m_stale)
     {
-        Compare();
+        std::shared_ptr<CompareJob> job = BeginCompare();
+        RunCompare(*job);
+        FinishCompare(*job);
     }
 }
 
@@ -799,7 +977,12 @@ bool CDocument::Undo(Side& side, TextPos& caret)
         m_redo.push_back(edit);
     }
     while (group != 0 && !m_undo.empty() && m_undo.back().group == group);
-    Compare();
+    if (group != 0)
+    {
+        Compare();
+        return true;
+    }
+    AfterLineChange(side, m_redo.back().begin, static_cast<int>(m_redo.back().after.size()), static_cast<int>(m_redo.back().before.size()));
     return true;
 }
 
@@ -822,7 +1005,12 @@ bool CDocument::Redo(Side& side, TextPos& caret)
         m_undo.push_back(edit);
     }
     while (group != 0 && !m_redo.empty() && m_redo.back().group == group);
-    Compare();
+    if (group != 0)
+    {
+        Compare();
+        return true;
+    }
+    AfterLineChange(side, m_undo.back().begin, static_cast<int>(m_undo.back().before.size()), static_cast<int>(m_undo.back().after.size()));
     return true;
 }
 
