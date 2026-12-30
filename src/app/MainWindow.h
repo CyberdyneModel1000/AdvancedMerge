@@ -34,6 +34,9 @@ struct OpenRequest
     std::wstring leftName;
     std::wstring rightName;
     int line = 0;
+
+    // 부른 쪽이 기다리고 있으면 마지막 탭을 닫을 때 프로그램도 끝낸다
+    bool endWithTab = false;
 };
 
 class CMainWindow : public IHost
@@ -43,6 +46,7 @@ public:
 
     bool Create(int show);
     void Open(const OpenRequest& request);
+    void Recover();
     int Run();
 
     static const wchar_t* GetClassName();
@@ -226,5 +230,6 @@ private:
     float m_mouseX = 0.0f;
     float m_mouseY = 0.0f;
     int m_exitCode = 0;
+    bool m_endWithTab = false;
     OpenRequest m_request;
 };

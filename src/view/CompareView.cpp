@@ -13,6 +13,7 @@
 #include <cwctype>
 
 static const float MAP_WIDTH = 26.0f;
+static const float CODE_MAP_WIDTH = 104.0f;
 static const float MIDDLE_NORMAL = 48.0f;
 static const float MIDDLE_RIBBON = 96.0f;
 static const float SIDE_SCROLL_HEIGHT = 12.0f;
@@ -285,9 +286,18 @@ void CCompareView::BuildCommentStates()
     }
 }
 
+float CCompareView::GetMapWidth() const
+{
+    if (m_settings.codeMap)
+    {
+        return CODE_MAP_WIDTH;
+    }
+    return MAP_WIDTH;
+}
+
 D2D1_RECT_F CCompareView::GetMapRect() const
 {
-    return D2D1::RectF(m_rect.left, m_rect.top, m_rect.left + MAP_WIDTH, m_rect.bottom - GetDetailHeight());
+    return D2D1::RectF(m_rect.left, m_rect.top, m_rect.left + GetMapWidth(), m_rect.bottom - GetDetailHeight());
 }
 
 D2D1_RECT_F CCompareView::GetMiddleRect() const
@@ -298,7 +308,7 @@ D2D1_RECT_F CCompareView::GetMiddleRect() const
         width = MIDDLE_RIBBON;
     }
 
-    float center = (m_rect.left + MAP_WIDTH + m_rect.right) / 2.0f;
+    float center = (m_rect.left + GetMapWidth() + m_rect.right) / 2.0f;
     float left = std::floor(center - width / 2.0f);
     return D2D1::RectF(left, m_rect.top, left + width, m_rect.top + GetViewHeight());
 }
@@ -309,7 +319,7 @@ D2D1_RECT_F CCompareView::GetPaneRect(Side side) const
 
     if (side == SIDE_LEFT)
     {
-        return D2D1::RectF(m_rect.left + MAP_WIDTH, middle.top, middle.left, middle.bottom);
+        return D2D1::RectF(m_rect.left + GetMapWidth(), middle.top, middle.left, middle.bottom);
     }
     return D2D1::RectF(middle.right, middle.top, m_rect.right, middle.bottom);
 }
@@ -1808,7 +1818,29 @@ void CCompareView::DrawMap()
 
             float top = map.top + hunk.rowBegin / rowCount * height;
             float bottom = std::max(top + 2.0f, map.top + hunk.rowEnd / rowCount * height);
-            m_canvas.FillRect(D2D1::RectF(map.left + 5.0f, top, map.right - 5.0f, bottom), theme.wordColor[GetDiffColor(hunk.kind)]);
+            UINT32 color = theme.wordColor[GetDiffColor(hunk.kind)];
+            if (m_settings.codeMap)
+            {
+                // 코드 모양이 위에 겹치므로 옅은 색으로 깔고 왼쪽 끝만 진하게 한다
+                m_canvas.FillRect(D2D1::RectF(map.left + 9.0f, top, map.right - 7.0f, bottom), theme.lineColor[GetDiffColor(hunk.kind)]);
+                m_canvas.FillRect(D2D1::RectF(map.left + 5.0f, top, map.left + 9.0f, bottom), color);
+                continue;
+            }
+            m_canvas.FillRect(D2D1::RectF(map.left + 5.0f, top, map.right - 5.0f, bottom), color);
+        }
+    }
+    if (m_settings.codeMap)
+    {
+        DrawCodeMap(map);
+    }
+
+    // 찾은 곳은 오른쪽 끝에 짧은 선으로 표시한다
+    if (m_hits != nullptr)
+    {
+        for (const FindHit& hit : *m_hits)
+        {
+            float y = map.top + (m_document.GetRowOfLine(hit.side, hit.line) + 0.5f) / rowCount * height;
+            m_canvas.FillRect(D2D1::RectF(map.right - 6.0f, y - 1.0f, map.right - 1.0f, y + 1.0f), theme.accent);
         }
     }
 
@@ -1826,6 +1858,59 @@ void CCompareView::DrawMap()
 
     float mark = map.top + (m_currentRow + 0.5f) / rowCount * height;
     m_canvas.DrawLine(map.left, mark, map.left + 5.0f, mark, theme.text, 3.0f);
+}
+
+// 코드의 글자 있는 자리만 가는 선으로 그려 파일의 생김새를 보여 준다.
+// 줄이 픽셀보다 많으면 같은 자리에 겹치는 줄은 건너뛰므로 큰 파일에서도 느려지지 않는다.
+void CCompareView::DrawCodeMap(const D2D1_RECT_F& map)
+{
+    const float CHAR_WIDTH = 0.8f;
+    const float LINE_GAP = 2.0f;
+    const Theme& theme = m_settings.GetTheme();
+    const std::vector<DiffRow>& rows = m_document.GetRows();
+    float left = map.left + 12.0f;
+    size_t limit = static_cast<size_t>((map.right - 8.0f - left) / CHAR_WIDTH);
+    float step = (map.bottom - map.top) / rows.size();
+    float drawn = map.top - LINE_GAP;
+
+    for (size_t i = 0; i < rows.size(); ++i)
+    {
+        float top = map.top + i * step;
+        Side side = SIDE_RIGHT;
+        size_t column = 0;
+
+        if (top < drawn + LINE_GAP)
+        {
+            continue;
+        }
+        drawn = top;
+        if (rows[i].line[side] < 0)
+        {
+            side = SIDE_LEFT;
+        }
+
+        const std::wstring& text = m_document.GetFile(side).lines[rows[i].line[side]].text;
+        for (size_t k = 0; k < text.size() && column < limit; )
+        {
+            size_t begin = column;
+            while (k < text.size() && column < limit && text[k] != L' ' && text[k] != L'\t')
+            {
+                ++k;
+                ++column;
+            }
+            if (column > begin)
+            {
+                m_canvas.FillRect(D2D1::RectF(left + begin * CHAR_WIDTH, top, left + column * CHAR_WIDTH, top + 1.0f), theme.muted);
+                continue;
+            }
+            if (text[k] == L'\t')
+            {
+                column += 3;
+            }
+            ++column;
+            ++k;
+        }
+    }
 }
 
 void CCompareView::DrawMapTip()
@@ -1876,7 +1961,7 @@ void CCompareView::DrawSideScroll()
 {
     const Theme& theme = m_settings.GetTheme();
     float top = m_rect.top + GetViewHeight();
-    float left = m_rect.left + MAP_WIDTH;
+    float left = m_rect.left + GetMapWidth();
     float width = m_rect.right - left;
     float maxScroll = GetMaxSideScroll();
 

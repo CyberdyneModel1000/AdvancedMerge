@@ -14,6 +14,9 @@ bool RegisterShellMenu();
 void UnregisterShellMenu();
 bool IsShellMenuRegistered();
 
+// 설치 프로그램이 Windows 11 첫 메뉴에 등록해 두었는지. 그때는 레지스트리 메뉴를 쓰지 않는다.
+bool IsShellPackageInstalled();
+
 // 첫 파일을 기억하고 두 번째 메뉴를 만든다
 bool SelectForCompare(const std::wstring& path);
 

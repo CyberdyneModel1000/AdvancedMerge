@@ -131,6 +131,7 @@ private:
     float GetMaxSideScroll() const;
     D2D1_RECT_F GetPaneRect(Side side) const;
     D2D1_RECT_F GetMiddleRect() const;
+    float GetMapWidth() const;
     D2D1_RECT_F GetMapRect() const;
     D2D1_RECT_F GetDetailRect() const;
 
@@ -158,6 +159,7 @@ private:
     void DrawSelection(Side side, int row, int line, const D2D1_RECT_F& text);
 
     void DrawMap();
+    void DrawCodeMap(const D2D1_RECT_F& map);
     void DrawPane(Side side);
     void DrawItem(Side side, int item, const D2D1_RECT_F& pane, float top);
     void DrawGap(const D2D1_RECT_F& rect);

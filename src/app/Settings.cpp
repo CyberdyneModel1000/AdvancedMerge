@@ -166,6 +166,7 @@ void LoadSettings(Settings& settings)
     settings.codeFont = font;
     settings.editLock = ReadInt(path, SECTION_VIEW, L"EditLock", 1, 0, 1) == 1;
     settings.makeBackup = ReadInt(path, SECTION_VIEW, L"Backup", 1, 0, 1) == 1;
+    settings.codeMap = ReadBool(path, SECTION_VIEW, L"CodeMap");
     settings.showSide = ReadInt(path, SECTION_VIEW, L"ShowSide", 1, 0, 1) == 1;
     settings.showBottom = ReadInt(path, SECTION_VIEW, L"ShowBottom", 1, 0, 1) == 1;
     settings.sideWidth = static_cast<float>(ReadInt(path, SECTION_VIEW, L"SideWidth", 250, 120, 1000));
@@ -177,6 +178,14 @@ void LoadSettings(Settings& settings)
     {
         // 앞뒤 공백도 정규식의 일부일 수 있어 따옴표로 감싸 저장한다. 읽을 때 Windows 가 떼어 준다.
         settings.options.ignorePatterns.push_back(ReadString(path, SECTION_RULE, L"Pattern" + std::to_wstring(i)));
+    }
+    settings.options.renames.clear();
+    for (int i = 0; i < ReadInt(path, SECTION_RULE, L"RenameCount", 0, 0, 100); ++i)
+    {
+        RenamePair rename;
+        rename.from = ReadString(path, SECTION_RULE, L"RenameFrom" + std::to_wstring(i));
+        rename.to = ReadString(path, SECTION_RULE, L"RenameTo" + std::to_wstring(i));
+        settings.options.renames.push_back(rename);
     }
     settings.recent.clear();
     for (int i = 0; i < 15; ++i)
@@ -229,6 +238,7 @@ void SaveSettings(const Settings& settings)
     WriteInt(path, SECTION_VIEW, L"Zoom", settings.zoom);
     WriteInt(path, SECTION_VIEW, L"EditLock", static_cast<int>(settings.editLock));
     WriteInt(path, SECTION_VIEW, L"Backup", static_cast<int>(settings.makeBackup));
+    WriteInt(path, SECTION_VIEW, L"CodeMap", static_cast<int>(settings.codeMap));
     WriteInt(path, SECTION_VIEW, L"ShowSide", static_cast<int>(settings.showSide));
     WriteInt(path, SECTION_VIEW, L"ShowBottom", static_cast<int>(settings.showBottom));
     WriteInt(path, SECTION_VIEW, L"SideWidth", static_cast<int>(settings.sideWidth));
@@ -240,6 +250,13 @@ void SaveSettings(const Settings& settings)
         std::wstring key = L"Pattern" + std::to_wstring(i);
         std::wstring value = L"\"" + settings.options.ignorePatterns[i] + L"\"";
         WritePrivateProfileStringW(SECTION_RULE, key.c_str(), value.c_str(), path.c_str());
+    }
+    WriteInt(path, SECTION_RULE, L"RenameCount", static_cast<int>(settings.options.renames.size()));
+    for (size_t i = 0; i < settings.options.renames.size(); ++i)
+    {
+        const RenamePair& rename = settings.options.renames[i];
+        WritePrivateProfileStringW(SECTION_RULE, (L"RenameFrom" + std::to_wstring(i)).c_str(), rename.from.c_str(), path.c_str());
+        WritePrivateProfileStringW(SECTION_RULE, (L"RenameTo" + std::to_wstring(i)).c_str(), rename.to.c_str(), path.c_str());
     }
     WritePrivateProfileStringW(L"Recent", nullptr, nullptr, path.c_str());
     for (size_t i = 0; i < settings.recent.size(); ++i)
@@ -270,4 +287,35 @@ void SaveSettings(const Settings& settings)
             WriteColor(path, section, key + L"Word", theme.wordColor[i], standard[k].wordColor[i]);
         }
     }
+}
+
+bool ExportColors(const std::wstring& path, const Theme& theme)
+{
+    DeleteFileW(path.c_str());
+    for (int i = 0; i < DIFF_COLOR_COUNT; ++i)
+    {
+        std::wstring key = COLOR_KEYS[i];
+
+        // 기본값과 같은 색도 적어야 다른 PC 에서 똑같이 보인다
+        WriteColor(path, L"Colors", key + L"Line", theme.lineColor[i], ~theme.lineColor[i]);
+        WriteColor(path, L"Colors", key + L"Word", theme.wordColor[i], ~theme.wordColor[i]);
+    }
+    return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+}
+
+bool ImportColors(const std::wstring& path, Theme& theme)
+{
+    wchar_t names[1024] = {};
+
+    if (GetPrivateProfileSectionW(L"Colors", names, 1024, path.c_str()) == 0)
+    {
+        return false;
+    }
+    for (int i = 0; i < DIFF_COLOR_COUNT; ++i)
+    {
+        std::wstring key = COLOR_KEYS[i];
+        theme.lineColor[i] = ReadColor(path, L"Colors", key + L"Line", theme.lineColor[i]);
+        theme.wordColor[i] = ReadColor(path, L"Colors", key + L"Word", theme.wordColor[i]);
+    }
+    return true;
 }

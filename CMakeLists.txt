@@ -39,6 +39,7 @@ add_executable(AdvancedMerge WIN32
     src/app/FolderPage.cpp
     src/app/GitPage.cpp
     src/app/MergePage.cpp
+    src/app/Recovery.cpp
     src/app/Main.cpp
     src/app/MainWindow.cpp
     src/app/Settings.cpp
@@ -64,3 +65,14 @@ endif()
 
 enable_testing()
 add_test(NAME CoreTest COMMAND CoreTest)
+
+# Windows 11 의 첫 우클릭 메뉴용 DLL 과 그 시험 프로그램
+add_library(AdvancedMergeShell SHARED src/shell/ShellExtension.cpp src/shell/ShellExtension.def)
+set_target_properties(AdvancedMergeShell PROPERTIES PREFIX "")
+target_link_libraries(AdvancedMergeShell PRIVATE shlwapi shell32 ole32 uuid)
+
+add_executable(ShellTest tests/ShellTest.cpp)
+target_link_libraries(ShellTest PRIVATE shell32 ole32 uuid)
+if(MINGW)
+    target_link_options(ShellTest PRIVATE -mconsole -municode)
+endif()

@@ -1,5 +1,10 @@
 * text=auto
 *.ico binary
 *.png binary
+*.bmp binary
 *.sln text eol=crlf
 *.vcxproj text eol=crlf
+*.msix binary
+*.cer binary
+installer/AppxManifest.xml text eol=lf
+*.sh text eol=lf

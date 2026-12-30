@@ -10,6 +10,7 @@ class CFilePage : public CPage
 {
 public:
     explicit CFilePage(IHost& host);
+    ~CFilePage();
 
     // 한쪽 파일을 연다. 실패하면 알리고 false
     bool OpenSide(Side side, const std::wstring& path);
@@ -17,6 +18,8 @@ public:
     // 짝이 없는 파일은 한쪽을 비워 둔다
     bool OpenPair(const std::wstring& left, const std::wstring& right);
     void OpenMemory(const std::wstring& name, const std::string& left, const std::string& right);
+    // 비정상 종료 때 남은 내용을 한쪽에 되살린다. 저장은 하지 않는다.
+    bool Restore(Side side, const std::wstring& text);
     void SetNames(const std::wstring& left, const std::wstring& right);
     void GoToLine(int line);
 
@@ -63,6 +66,7 @@ public:
 private:
     bool IsLocked();
     void AfterChange();
+    void UpdateRecovery();
     void CopyToClipboard();
     void Paste();
     bool SaveSide(Side side);
@@ -79,6 +83,8 @@ private:
     FindOptions m_findOptions;
     std::vector<FindHit> m_hits;
     int m_hitRevision = -1;
+    int m_recoveryRevision = -1;
+    bool m_hasRecovery[SIDE_COUNT] = { false, false };
     Side m_pinSide = SIDE_LEFT;
     int m_pinLine = -1;
     int m_compareTime = 0;

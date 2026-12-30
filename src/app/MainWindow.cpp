@@ -2,6 +2,7 @@
 
 #include "MainWindow.h"
 
+#include "Recovery.h"
 #include "SettingsWindow.h"
 #include "../../res/resource.h"
 
@@ -769,6 +770,13 @@ void CMainWindow::SelectPage(int index)
     {
         GetFilePage()->SetFind(GetEditText(EDIT_FIND), m_findOptions);
     }
+
+    const wchar_t* hint = L"찾기 (Ctrl+F)";
+    if (dynamic_cast<CFolderPage*>(GetPage()) != nullptr)
+    {
+        hint = L"이름 거르기 (*.cpp;-*.h)";
+    }
+    SendMessageW(m_edits[EDIT_FIND], EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(hint));
     Refresh();
     SetFocus(m_window);
     PostMessageW(m_window, WM_CHECK_DISK, 0, 0);
@@ -810,6 +818,10 @@ bool CMainWindow::ClosePage(int index)
     m_pages[index]->OnDeactivate();
     m_pages.erase(m_pages.begin() + index);
     m_active = -1;
+    if (m_endWithTab && m_pages.empty())
+    {
+        PostMessageW(m_window, WM_CLOSE, 0, 0);
+    }
     if (next < 0 && !m_pages.empty())
     {
         next = 0;
@@ -855,10 +867,44 @@ void CMainWindow::OnClose()
     DestroyWindow(m_window);
 }
 
+// 지난번에 비정상으로 끝나 저장하지 못한 내용이 있으면 되살릴지 묻는다
+void CMainWindow::Recover()
+{
+    std::vector<RecoveryItem> items = FindRecovery();
+    std::wstring text = L"지난번에 저장하지 못한 편집이 있습니다. 되살리겠습니까?\n";
+
+    if (items.empty())
+    {
+        return;
+    }
+    for (const RecoveryItem& item : items)
+    {
+        text += L"\n" + item.path[item.side];
+    }
+
+    bool restore = MessageBoxW(m_window, text.c_str(), APP_NAME, MB_YESNO | MB_ICONQUESTION) == IDYES;
+    for (const RecoveryItem& item : items)
+    {
+        if (restore)
+        {
+            OpenPair(item.path[SIDE_LEFT], item.path[SIDE_RIGHT]);
+            if (GetFilePage() == nullptr || !GetFilePage()->Restore(item.side, item.text))
+            {
+                // 되살리지 못한 것은 지우지 않고 남겨 둔다
+                continue;
+            }
+        }
+        DeleteFileW(item.file.c_str());
+    }
+    Refresh();
+}
+
 void CMainWindow::Open(const OpenRequest& request)
 {
     std::wstring left = GetFullPath(request.left);
     std::wstring right = GetFullPath(request.right);
+
+    m_endWithTab = request.endWithTab;
 
     if (!request.git.empty())
     {
@@ -1190,6 +1236,13 @@ void CMainWindow::StartFind(bool replace)
 
 void CMainWindow::UpdateFind()
 {
+    // 폴더 비교에서는 찾기 칸이 이름 거르기로 쓰인다
+    CFolderPage* folder = dynamic_cast<CFolderPage*>(GetPage());
+    if (folder != nullptr)
+    {
+        folder->SetNameFilter(GetEditText(EDIT_FIND));
+        return;
+    }
     if (GetFilePage() == nullptr)
     {
         return;
@@ -2359,6 +2412,7 @@ HMENU CMainWindow::BuildMenu(MenuId id) const
         AddMenuItem(menu, CMD_NONE, nullptr);
         AddMenuItem(menu, CMD_SHOW_SIDE, L"왼쪽 목록 창");
         AddMenuItem(menu, CMD_SHOW_BOTTOM, L"아래 창");
+        AddMenuItem(menu, CMD_CODE_MAP, L"코드 축소 보기");
         AddMenuItem(menu, CMD_NONE, nullptr);
         AddMenuItem(menu, CMD_ZOOM_IN, L"확대\tCtrl++");
         AddMenuItem(menu, CMD_ZOOM_OUT, L"축소\tCtrl+-");
@@ -2600,6 +2654,7 @@ bool CMainWindow::IsEnabled(int command) const
     case CMD_ZOOM_RESET:
     case CMD_SHOW_SIDE:
     case CMD_SHOW_BOTTOM:
+    case CMD_CODE_MAP:
     case CMD_IGNORE_SPACE:
     case CMD_IGNORE_CASE:
     case CMD_IGNORE_COMMENT:
@@ -2654,6 +2709,8 @@ bool CMainWindow::IsChecked(int command) const
         return m_settings.showSide;
     case CMD_SHOW_BOTTOM:
         return m_settings.showBottom;
+    case CMD_CODE_MAP:
+        return m_settings.codeMap;
     case CMD_IGNORE_SPACE:
         return options.ignoreSpace;
     case CMD_IGNORE_CASE:
@@ -2966,6 +3023,9 @@ void CMainWindow::OnCommand(int command, int value)
     case CMD_SHOW_BOTTOM:
         m_settings.showBottom = !m_settings.showBottom;
         break;
+    case CMD_CODE_MAP:
+        m_settings.codeMap = !m_settings.codeMap;
+        break;
     case CMD_IGNORE_SPACE:
     case CMD_IGNORE_CASE:
     case CMD_IGNORE_COMMENT:
@@ -2980,7 +3040,7 @@ void CMainWindow::OnCommand(int command, int value)
         }
         return;
     case CMD_ABOUT:
-        MessageBoxW(m_window, L"AdvancedMerge 0.2\n코드 비교와 병합 프로그램", APP_NAME, MB_ICONINFORMATION);
+        MessageBoxW(m_window, L"AdvancedMerge 1.0\n코드 비교와 병합 프로그램", APP_NAME, MB_ICONINFORMATION);
         return;
     default:
         if (GetPage() != nullptr)

@@ -512,6 +512,35 @@ static void TestMerge()
     Check(ReadBytes(folder + L"out.txt") == "1\n2L\n3\n4\n5R\n5L\n6\n7\n8\n", "merge result");
 }
 
+static void TestRenames()
+{
+    CDiffEngine engine;
+    DiffOptions options;
+    std::vector<std::wstring> left = { L"int nCount = 0;", L"nCountMax = nCount + 1;" };
+    std::vector<std::wstring> right = { L"int m_count = 0;", L"nCountMax = m_count + 1;" };
+
+    Check(engine.Compare(left, right, options)[0].kind == ROW_MODIFIED, "rename off");
+    options.renames.push_back({ L"nCount", L"m_count" });
+    std::vector<DiffRow> rows = engine.Compare(left, right, options);
+    Check(rows.size() == 2 && rows[0].kind == ROW_MINOR && rows[1].kind == ROW_MINOR, "rename on");
+
+    // 이름의 일부만 같은 것은 바꾸지 않는다
+    options.renames[0].from = L"Count";
+    Check(engine.Compare(left, right, options)[0].kind == ROW_MODIFIED, "rename whole name");
+}
+
+static void TestAppendCopy()
+{
+    CDocument document;
+
+    document.OpenMemory(SIDE_LEFT, L"a", "1\nL\n3\n");
+    document.OpenMemory(SIDE_RIGHT, L"b", "1\nR\n3\n");
+    document.CopyHunk(0, SIDE_LEFT, true);
+
+    const std::vector<TextLine>& lines = document.GetFile(SIDE_RIGHT).lines;
+    Check(lines.size() == 4 && lines[1].text == L"R" && lines[2].text == L"L" && lines[3].text == L"3", "append copy");
+}
+
 int main()
 {
     TestRoundTrip();
@@ -521,6 +550,8 @@ int main()
     TestFind();
     TestMovesAndPins();
     TestMerge();
+    TestRenames();
+    TestAppendCopy();
     TestRandomDiff();
     TestAlignment();
     TestOptions();

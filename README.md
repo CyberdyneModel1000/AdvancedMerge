@@ -2,17 +2,18 @@
 
 Windows용 코드 비교 및 병합 프로그램입니다. C++20, Win32 API, Direct2D로 만들었습니다.
 
-## 지금 되는 것
+## 기능
 
-- 두 파일 비교. 비슷한 줄끼리 맞추고, 줄 안에서 달라진 단어를 강조
-- 비교 스타일 두 가지(일반, 연결 띠)와 테마 17종(IDE, macOS, Windows 11 느낌의 다크와 라이트 포함), 차이 색상 직접 변경, 글꼴 선택
-- 폴더 비교. 하위 폴더까지 내용으로 비교하고, 다른 것만 또는 한쪽에만 있는 것만 보기
-- 전체 위치 막대, 현재 줄 상세 보기, 차이만 보기와 접힌 줄 펼치기
-- 차이를 좌우로 복사, 되돌리기, 저장. 인코딩과 줄바꿈 형식은 그대로 유지
-- 공백, 대소문자, 주석 차이 무시. 주석만 있는 줄의 추가와 삭제도 무시
-- 파일과 폴더의 탐색기 우클릭으로 Compare Select 뒤 Compare with '파일명'
-
-글자 직접 편집, 폴더 사이 복사, 탭, 찾기, 3-way 병합은 아직 없습니다.
+- 파일 비교. 비슷한 줄끼리 맞추고, 줄 안에서 달라진 단어를 강조하고, 옮겨진 줄을 따로 표시
+- 좌우에서 바로 고치기, 찾기와 바꾸기(정규식 포함), 되돌리기. 편집 잠금을 켜면 키보드로 글자가 바뀌지 않음
+- 차이, 고른 줄, 전체를 좌우로 복사. 가운데 화살표를 Ctrl과 함께 누르면 지우지 않고 뒤에 덧붙임
+- 두 줄을 직접 맞추기, 공백·대소문자·주석 무시, 정규식 무시, 이름이 바뀐 변수를 같은 것으로 보기
+- 폴더 비교. 이름으로 거르기, 폴더 사이 복사와 휴지통으로 삭제, HTML 보고서
+- 3-way 병합. 충돌마다 왼쪽, 오른쪽, 둘 다, 직접 고치기 가운데 선택
+- 저장소 화면. 공유폴더에 원본 저장소를 두고 커밋, 받기, 올리기, 브랜치, 병합. Git for Windows가 있어야 함
+- 탭, 비교 스타일 두 가지, 테마 17종, 차이 색상 변경과 내보내기, 코드 축소 보기
+- 저장할 때 인코딩과 줄바꿈을 유지하고 이전 파일을 백업. 비정상 종료 뒤에는 저장하지 않은 편집을 되살림
+- 탐색기 우클릭의 Compare Select와 Compare with '파일명'
 
 ## 빌드
 
@@ -23,19 +24,25 @@ Visual Studio 2022에서 `AdvancedMerge.sln`을 열고 Release, x64로 빌드합
 ```
 cmake -B build -DCMAKE_TOOLCHAIN_FILE=cmake-mingw.toolchain -DCMAKE_BUILD_TYPE=Release
 cmake --build build
+installer/build.sh 1.0.0
 ```
+
+마지막 줄은 설치 프로그램(`build/AdvancedMerge_Setup.exe`)을 만듭니다.
 
 소스 파일을 더하면 `CMakeLists.txt`와 `AdvancedMerge.vcxproj` 두 곳에 넣어야 합니다.
 
 ## 실행
 
 ```
-AdvancedMerge.exe <왼쪽 파일 또는 폴더> <오른쪽 파일 또는 폴더>
-AdvancedMerge.exe --register
-AdvancedMerge.exe --unregister
+AdvancedMerge.exe <왼쪽> <오른쪽>                    파일이나 폴더 비교
+AdvancedMerge.exe --wait <왼쪽> <오른쪽>             창이 닫힐 때까지 기다림
+AdvancedMerge.exe --merge <왼쪽> <기준> <오른쪽> --output <결과>
+AdvancedMerge.exe --git <폴더>                       저장소 화면
+AdvancedMerge.exe --report <결과.html> <왼쪽> <오른쪽>
+AdvancedMerge.exe --register, --unregister           우클릭 메뉴 등록과 해제
 ```
 
-`--register`는 우클릭 메뉴를 등록하고 `--unregister`는 지웁니다. 설정 창에서도 할 수 있습니다. 창을 닫을 때 종료 코드는 두 파일이 같으면 0, 다르면 1입니다.
+종료 코드는 두 파일이 같거나 병합을 마쳤으면 0, 다르거나 충돌이 남았으면 1입니다. 설정 창의 연동에서 Git의 비교 도구와 병합 도구로 등록할 수 있습니다.
 
 설정은 `%APPDATA%\AdvancedMerge\settings.ini`에 저장됩니다.
 
@@ -46,13 +53,17 @@ AdvancedMerge.exe --unregister
 | F7, F8 | 이전 차이, 다음 차이 |
 | Alt+←, Alt+→ | 왼쪽으로 복사, 오른쪽으로 복사 |
 | Ctrl+Z, Ctrl+Y | 되돌리기, 다시 하기 |
-| Ctrl+1, 2, 3 | 전체, 차이만, 차이와 주변 |
-| Ctrl+W | 좌우 바꾸기 |
+| Ctrl+1, 2, 3 | 전체 코드, diff 코드만, diff근처 코드 |
+| Ctrl+L | 편집 잠금 켜고 끄기 |
+| Ctrl+F, Ctrl+H | 찾기, 바꾸기. 폴더 비교에서 Ctrl+F는 이름 거르기 |
+| F3, Shift+F3 | 다음 찾기, 이전 찾기 |
+| Ctrl+G | 줄 번호로 가기 |
+| Ctrl+M | 줄 직접 맞추기 |
+| Ctrl+Tab, Ctrl+W | 다음 탭, 탭 닫기 |
 | Ctrl+S | 저장 |
 | Ctrl+휠, Ctrl+더하기, Ctrl+빼기 | 확대, 축소 |
 | Ctrl+0 | 원래 크기 |
 | Ctrl+F7, Ctrl+F8 | 폴더 목록의 이전 다른 파일, 다음 다른 파일 |
-| Esc | 폴더 목록으로 돌아가기 |
 | F5 | 다시 읽기 |
 | Shift+휠 | 가로 스크롤 |
 

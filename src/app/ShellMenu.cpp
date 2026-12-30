@@ -116,6 +116,11 @@ bool IsShellMenuRegistered()
     return !ReadText(KEY_SELECT[SHELL_FILE], L"MUIVerb").empty();
 }
 
+bool IsShellPackageInstalled()
+{
+    return ReadText(L"Software\\AdvancedMerge", L"Package") == L"1";
+}
+
 bool SelectForCompare(const std::wstring& path)
 {
     std::wstring name = path;
@@ -137,11 +142,6 @@ bool SelectForCompare(const std::wstring& path)
         }
     }
 
-    if (!WriteText(KEY_STATE, VALUE_FIRST, path))
-    {
-        return false;
-    }
-
     // 파일은 파일끼리, 폴더는 폴더끼리만 비교할 수 있으므로 고른 종류에만 두 번째 메뉴를 만든다
     ShellTarget target = SHELL_FILE;
     DWORD attributes = GetFileAttributesW(path.c_str());
@@ -149,6 +149,22 @@ bool SelectForCompare(const std::wstring& path)
     {
         target = SHELL_FOLDER;
     }
+
+    // 종류와 시각도 적어 두면 우클릭할 때 DLL 이 디스크나 네트워크를 다시 보지 않아도 된다
+    FILETIME now = {};
+    GetSystemTimeAsFileTime(&now);
+    unsigned long long time = (static_cast<unsigned long long>(now.dwHighDateTime) << 32) | now.dwLowDateTime;
+    if (!WriteText(KEY_STATE, L"Folder", std::to_wstring(target)) || !WriteText(KEY_STATE, L"Time", std::to_wstring(time)) || !WriteText(KEY_STATE, VALUE_FIRST, path))
+    {
+        return false;
+    }
+
+    // Windows 11 용 DLL 은 위에 적은 경로를 직접 읽는다. 레지스트리 메뉴를 쓰지 않으면 여기서 끝난다.
+    if (!IsShellMenuRegistered())
+    {
+        return true;
+    }
+
     for (const wchar_t* key : KEY_COMPARE)
     {
         RegDeleteTreeW(HKEY_CURRENT_USER, key);

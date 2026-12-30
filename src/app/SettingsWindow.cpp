@@ -59,6 +59,9 @@ private:
     void PickColor(int index);
     void TypeColor(int index);
     void AddPattern();
+    void AddRename();
+    void ExportColor();
+    void ImportColor();
     void RegisterGitTool();
     UINT32& GetColor(int index);
     int ShowMenu(HMENU menu, const D2D1_RECT_F& rect);
@@ -72,6 +75,7 @@ private:
     CCanvas m_canvas;
     CUi m_ui;
     CGrid m_patterns;
+    CGrid m_renames;
     int m_page = SETTINGS_VIEW;
     bool m_shell = false;
     bool m_accepted = false;
@@ -234,6 +238,7 @@ void CSettingsWindow::DrawViewPage(float x, float y)
     m_ui.Label(L"비교 스타일", x, y, theme.text, 14.0f);
     DrawStyleCard(D2D1::RectF(x, y + 30.0f, x + 170.0f, y + 116.0f), STYLE_NORMAL, L"일반");
     DrawStyleCard(D2D1::RectF(x + 182.0f, y + 30.0f, x + 352.0f, y + 116.0f), STYLE_RIBBON, L"연결 띠");
+    m_ui.CheckBox(x + 376.0f, y + 34.0f, L"코드 축소 보기", m_settings.codeMap, CMD_SET_CODE_MAP, 0);
 
     m_ui.Label(L"테마", x, y + 136.0f, theme.text, 14.0f);
     for (int i = 0; i < static_cast<int>(m_settings.themes.size()); ++i)
@@ -279,6 +284,8 @@ void CSettingsWindow::DrawColorPage(float x, float y)
         }
     }
     m_ui.TextButton(D2D1::RectF(x, y + 278.0f, x + 150.0f, y + 308.0f), L"기본 색으로 되돌리기", CMD_SET_COLOR_RESET, 0);
+    m_ui.TextButton(D2D1::RectF(x + 160.0f, y + 278.0f, x + 250.0f, y + 308.0f), L"내보내기", CMD_SET_COLOR_EXPORT, 0);
+    m_ui.TextButton(D2D1::RectF(x + 260.0f, y + 278.0f, x + 350.0f, y + 308.0f), L"가져오기", CMD_SET_COLOR_IMPORT, 0);
 }
 
 void CSettingsWindow::DrawRulePage(float x, float y)
@@ -300,14 +307,29 @@ void CSettingsWindow::DrawRulePage(float x, float y)
         row.cells.push_back(pattern);
         m_patterns.rows.push_back(row);
     }
-    D2D1_RECT_F list = D2D1::RectF(x, y + 104.0f, x + 430.0f, y + 264.0f);
+    D2D1_RECT_F list = D2D1::RectF(x, y + 104.0f, x + 430.0f, y + 204.0f);
     m_patterns.Draw(m_ui, list, CMD_SET_PATTERN);
     m_canvas.FrameRound(list, 0.0f, theme.border, 1.0f);
     m_ui.TextButton(D2D1::RectF(x + 440.0f, y + 104.0f, x + 520.0f, y + 132.0f), L"추가", CMD_SET_PATTERN_ADD, 0);
     m_ui.TextButton(D2D1::RectF(x + 440.0f, y + 138.0f, x + 520.0f, y + 166.0f), L"빼기", CMD_SET_PATTERN_REMOVE, 0, m_patterns.selected >= 0 && m_patterns.selected < static_cast<int>(m_patterns.rows.size()));
 
-    m_ui.CheckBox(x, y + 288.0f, L"다른 곳으로 옮겨진 줄 찾기", options.findMoves, CMD_SET_MOVES, 0);
-    m_ui.CheckBox(x, y + 320.0f, L"폴더 비교에서 빌드 산출물과 .git 빼기", m_settings.skipBuildFiles, CMD_SET_SKIP, 0);
+    m_ui.Label(L"같은 것으로 볼 이름", x, y + 222.0f, theme.text, 13.0f);
+    m_renames.columns = { { L"", 0.0f, true } };
+    m_renames.rows.clear();
+    for (const RenamePair& rename : options.renames)
+    {
+        GridRow row;
+        row.cells.push_back(rename.from + L"  =  " + rename.to);
+        m_renames.rows.push_back(row);
+    }
+    list = D2D1::RectF(x, y + 250.0f, x + 430.0f, y + 350.0f);
+    m_renames.Draw(m_ui, list, CMD_SET_RENAME);
+    m_canvas.FrameRound(list, 0.0f, theme.border, 1.0f);
+    m_ui.TextButton(D2D1::RectF(x + 440.0f, y + 250.0f, x + 520.0f, y + 278.0f), L"추가", CMD_SET_RENAME_ADD, 0);
+    m_ui.TextButton(D2D1::RectF(x + 440.0f, y + 284.0f, x + 520.0f, y + 312.0f), L"빼기", CMD_SET_RENAME_REMOVE, 0, m_renames.selected >= 0 && m_renames.selected < static_cast<int>(m_renames.rows.size()));
+
+    m_ui.CheckBox(x, y + 370.0f, L"다른 곳으로 옮겨진 줄 찾기", options.findMoves, CMD_SET_MOVES, 0);
+    m_ui.CheckBox(x, y + 402.0f, L"폴더 비교에서 빌드 산출물과 .git 빼기", m_settings.skipBuildFiles, CMD_SET_SKIP, 0);
 }
 
 void CSettingsWindow::DrawEditPage(float x, float y)
@@ -322,7 +344,14 @@ void CSettingsWindow::DrawEditPage(float x, float y)
 void CSettingsWindow::DrawLinkPage(float x, float y)
 {
     m_ui.Label(L"탐색기", x, y, m_settings.GetTheme().text, 14.0f);
-    m_ui.CheckBox(x, y + 32.0f, L"파일과 폴더의 우클릭 메뉴에 표시", m_shell, CMD_SET_SHELL, 0);
+    if (IsShellPackageInstalled())
+    {
+        m_ui.Label(L"설치 프로그램이 우클릭 메뉴에 등록했습니다", x, y + 32.0f, m_settings.GetTheme().muted, 13.0f);
+    }
+    else
+    {
+        m_ui.CheckBox(x, y + 32.0f, L"파일과 폴더의 우클릭 메뉴에 표시", m_shell, CMD_SET_SHELL, 0);
+    }
     m_ui.Label(L"Git", x, y + 80.0f, m_settings.GetTheme().text, 14.0f);
     m_ui.TextButton(D2D1::RectF(x, y + 112.0f, x + 230.0f, y + 142.0f), L"비교와 병합 도구로 등록", CMD_SET_GIT_TOOL, 0);
 }
@@ -444,6 +473,59 @@ void CSettingsWindow::AddPattern()
     Preview();
 }
 
+void CSettingsWindow::AddRename()
+{
+    std::wstring text;
+
+    if (!AskText(m_window, L"같은 것으로 볼 이름", L"옛 이름=새 이름", text) || text.empty())
+    {
+        return;
+    }
+
+    size_t equal = text.find(L'=');
+    RenamePair rename;
+    if (equal != std::wstring::npos)
+    {
+        rename.from = text.substr(0, equal);
+        rename.to = text.substr(equal + 1);
+        rename.from.erase(rename.from.find_last_not_of(L' ') + 1);
+        rename.to.erase(0, rename.to.find_first_not_of(L' '));
+    }
+    if (rename.from.empty() || rename.to.empty())
+    {
+        MessageBoxW(m_window, L"옛 이름=새 이름 모양으로 적어 주십시오.", L"AdvancedMerge", MB_ICONWARNING);
+        return;
+    }
+    m_settings.options.renames.push_back(rename);
+    Preview();
+}
+
+void CSettingsWindow::ExportColor()
+{
+    std::wstring path = AskSaveFile(m_window, m_settings.GetTheme().name + L".ini", L"색상 파일 (*.ini)\0*.ini\0");
+
+    if (!path.empty() && !ExportColors(path, m_settings.GetTheme()))
+    {
+        MessageBoxW(m_window, L"저장하지 못했습니다.", L"AdvancedMerge", MB_ICONWARNING);
+    }
+}
+
+void CSettingsWindow::ImportColor()
+{
+    std::wstring path = AskOpenFile(m_window, L"색상 파일");
+
+    if (path.empty())
+    {
+        return;
+    }
+    if (!ImportColors(path, m_settings.themes[m_settings.themeIndex]))
+    {
+        MessageBoxW(m_window, L"색상 파일이 아닙니다.", L"AdvancedMerge", MB_ICONWARNING);
+        return;
+    }
+    Preview();
+}
+
 // git difftool 과 git mergetool 이 이 프로그램을 띄우도록 사용자 설정에 적는다
 void CSettingsWindow::RegisterGitTool()
 {
@@ -555,6 +637,27 @@ void CSettingsWindow::OnCommand(int command, int value, const D2D1_RECT_F& rect)
         options.ignorePatterns.erase(options.ignorePatterns.begin() + m_patterns.selected);
         m_patterns.selected = -1;
         Preview();
+        break;
+    case CMD_SET_RENAME:
+        m_renames.selected = value;
+        break;
+    case CMD_SET_RENAME_ADD:
+        AddRename();
+        break;
+    case CMD_SET_RENAME_REMOVE:
+        options.renames.erase(options.renames.begin() + m_renames.selected);
+        m_renames.selected = -1;
+        Preview();
+        break;
+    case CMD_SET_CODE_MAP:
+        m_settings.codeMap = !m_settings.codeMap;
+        Preview();
+        break;
+    case CMD_SET_COLOR_EXPORT:
+        ExportColor();
+        break;
+    case CMD_SET_COLOR_IMPORT:
+        ImportColor();
         break;
     case CMD_SET_LOCK:
         m_settings.editLock = !m_settings.editLock;

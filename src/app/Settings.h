@@ -57,6 +57,9 @@ struct Settings
     // 저장할 때 덮어쓰기 전의 파일을 %APPDATA%\AdvancedMerge\backup 에 남길지
     bool makeBackup = true;
 
+    // 위치 막대에 코드 모양을 함께 그릴지
+    bool codeMap = false;
+
     bool showSide = true;
     bool showBottom = true;
     float sideWidth = 250.0f;
@@ -87,3 +90,7 @@ void AddRecent(Settings& settings, const std::wstring& left, const std::wstring&
 std::wstring GetDataFolder();
 
 void SaveSettings(const Settings& settings);
+
+// 차이 색상을 파일로 주고받는다
+bool ExportColors(const std::wstring& path, const Theme& theme);
+bool ImportColors(const std::wstring& path, Theme& theme);

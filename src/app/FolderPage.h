@@ -13,6 +13,7 @@ public:
 
     void OpenSide(Side side, const std::wstring& path);
     void Start();
+    void SetNameFilter(const std::wstring& text);
 
     const std::vector<FolderEntry>& GetEntries() const;
 

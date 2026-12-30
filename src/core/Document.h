@@ -59,7 +59,8 @@ public:
     const DiffOptions& GetOptions() const;
 
     // 묶음 하나를 from 쪽에서 반대쪽으로 복사한다
-    void CopyHunk(int hunk, Side from);
+    // append 면 받는 쪽의 줄을 지우지 않고 그 뒤에 덧붙인다
+    void CopyHunk(int hunk, Side from, bool append = false);
 
     // 화면의 행 범위만 복사한다. end 는 포함하지 않는다.
     void CopyRows(int begin, int end, Side from);
@@ -140,7 +141,7 @@ private:
     };
 
     void PushEdit(const Edit& edit);
-    void CopyRange(const Hunk& range, Side from);
+    void CopyRange(const Hunk& range, Side from, bool append = false);
     void BuildHunks();
 
     void Compare();

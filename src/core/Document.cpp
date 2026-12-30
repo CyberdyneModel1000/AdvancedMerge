@@ -255,7 +255,7 @@ void CDocument::PushEdit(const Edit& edit)
     m_redo.clear();
 }
 
-void CDocument::CopyRange(const Hunk& range, Side from)
+void CDocument::CopyRange(const Hunk& range, Side from, bool append)
 {
     Side to = GetOtherSide(from);
     const std::vector<TextLine>& source = m_files[from].lines;
@@ -274,7 +274,12 @@ void CDocument::CopyRange(const Hunk& range, Side from)
     edit.caretBefore.line = range.lineBegin[to];
     edit.caretAfter.line = range.lineBegin[to];
     edit.before.assign(target.begin() + begin, target.begin() + range.lineEnd[to]);
-    edit.after.assign(target.begin() + begin, target.begin() + range.lineBegin[to]);
+    int keepEnd = range.lineBegin[to];
+    if (append)
+    {
+        keepEnd = range.lineEnd[to];
+    }
+    edit.after.assign(target.begin() + begin, target.begin() + keepEnd);
     for (int i = range.lineBegin[from]; i < range.lineEnd[from]; ++i)
     {
         TextLine line = source[i];
@@ -295,14 +300,14 @@ void CDocument::CopyRange(const Hunk& range, Side from)
     PushEdit(edit);
 }
 
-void CDocument::CopyHunk(int index, Side from)
+void CDocument::CopyHunk(int index, Side from, bool append)
 {
     CompareNow();
     if (index < 0 || index >= static_cast<int>(m_hunks.size()))
     {
         return;
     }
-    CopyRange(m_hunks[index], from);
+    CopyRange(m_hunks[index], from, append);
     Compare();
 }
 

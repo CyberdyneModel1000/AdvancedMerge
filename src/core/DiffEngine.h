@@ -58,6 +58,13 @@ struct LinePin
     int right = 0;
 };
 
+// 이름이 바뀐 변수나 클래스. 두 이름을 같은 것으로 보고 비교한다.
+struct RenamePair
+{
+    std::wstring from;
+    std::wstring to;
+};
+
 struct DiffOptions
 {
     bool ignoreSpace = false;
@@ -66,6 +73,8 @@ struct DiffOptions
 
     // 비교하기 전에 지울 글자의 정규식. 날짜나 버전 번호처럼 매번 바뀌는 글자를 무시할 때 쓴다.
     std::vector<std::wstring> ignorePatterns;
+
+    std::vector<RenamePair> renames;
 
     // 다른 곳으로 옮겨진 줄을 찾을지
     bool findMoves = true;

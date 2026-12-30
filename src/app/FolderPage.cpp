@@ -464,3 +464,9 @@ bool CFolderPage::IsBusy() const
 {
     return m_compare.IsRunning();
 }
+
+void CFolderPage::SetNameFilter(const std::wstring& text)
+{
+    m_view.SetNameFilter(text);
+    m_host.Redraw();
+}

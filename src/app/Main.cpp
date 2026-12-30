@@ -191,6 +191,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int show)
         request.base = paths[1];
         request.right = paths[2];
     }
+    request.endWithTab = wait || merge;
     if (!report.empty())
     {
         return MakeReport(report, request);
@@ -211,5 +212,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int show)
         return 1;
     }
     window.Open(request);
+    if (!wait && !merge)
+    {
+        window.Recover();
+    }
     return window.Run();
 }

@@ -2,6 +2,8 @@
 
 #include "FilePage.h"
 
+#include "Recovery.h"
+
 #include "../core/Report.h"
 
 #include <algorithm>
@@ -20,6 +22,66 @@ static Side GetOther(Side side)
 CFilePage::CFilePage(IHost& host) : CPage(host), m_view(host.GetCanvas(), m_document, host.GetSettings())
 {
     m_document.SetOptions(host.GetSettings().options);
+}
+
+CFilePage::~CFilePage()
+{
+    // 탭을 닫을 때는 저장할지 이미 물어보았으므로 복구할 것이 없다
+    for (int side = SIDE_LEFT; side < SIDE_COUNT; ++side)
+    {
+        if (m_hasRecovery[side])
+        {
+            ClearRecovery(id, static_cast<Side>(side));
+        }
+    }
+}
+
+// 저장하지 않은 편집이 있으면 복구 파일에 적고, 없어졌으면 지운다
+void CFilePage::UpdateRecovery()
+{
+    if (m_recoveryRevision == m_document.GetRevision())
+    {
+        return;
+    }
+    m_recoveryRevision = m_document.GetRevision();
+    for (int i = SIDE_LEFT; i < SIDE_COUNT; ++i)
+    {
+        Side side = static_cast<Side>(i);
+        const CTextFile& file = m_document.GetFile(side);
+        if (m_document.IsModified(side) && !file.IsMemory() && !file.lines.empty())
+        {
+            TextPos end;
+            end.line = static_cast<int>(file.lines.size()) - 1;
+            end.column = static_cast<int>(file.lines.back().text.size());
+            WriteRecovery(id, side, m_document.GetFile(SIDE_LEFT).GetPath(), m_document.GetFile(SIDE_RIGHT).GetPath(), m_document.GetText(side, TextPos(), end));
+            m_hasRecovery[side] = true;
+        }
+        else if (m_hasRecovery[side])
+        {
+            ClearRecovery(id, side);
+            m_hasRecovery[side] = false;
+        }
+    }
+}
+
+bool CFilePage::Restore(Side side, const std::wstring& text)
+{
+    const std::vector<TextLine>& lines = m_document.GetFile(side).lines;
+    TextPos end;
+
+    if (!m_document.IsOpen(side))
+    {
+        return false;
+    }
+    if (!lines.empty())
+    {
+        end.line = static_cast<int>(lines.size()) - 1;
+        end.column = static_cast<int>(lines.back().text.size());
+    }
+    m_document.EditText(side, TextPos(), end, text, false);
+    AfterChange();
+    UpdateRecovery();
+    return true;
 }
 
 CDocument& CFilePage::GetDocument()
@@ -50,7 +112,6 @@ bool CFilePage::OpenSide(Side side, const std::wstring& path)
     m_compareTime = static_cast<int>(GetTickCount() - begin);
     m_names[side].clear();
     m_pinLine = -1;
-    m_host.SetMessage(L"두 줄을 맞췄습니다. 같은 줄에서 다시 하면 풀립니다");
     m_view.SetPendingPin(SIDE_LEFT, -1);
     m_view.ResetPosition();
     AfterChange();
@@ -171,7 +232,19 @@ void CFilePage::AfterChange()
     }
     m_hitRevision = m_document.GetRevision();
     m_view.SetHits(&m_hits);
+
+    // 글자를 치는 동안에는 미루고 입력이 멈춘 뒤 OnIdle 에서 적는다
+    if (!m_document.NeedsCompare())
+    {
+        UpdateRecovery();
+    }
     m_host.Redraw();
+}
+
+// 화살표를 Ctrl 과 함께 누르면 받는 쪽 줄을 지우지 않고 뒤에 덧붙인다
+static int IsAppend()
+{
+    return static_cast<int>(GetKeyState(VK_CONTROL) < 0);
 }
 
 bool CFilePage::OnMouseDown(float x, float y, int clicks, bool shift)
@@ -180,12 +253,12 @@ bool CFilePage::OnMouseDown(float x, float y, int clicks, bool shift)
 
     if (action == VIEW_ACTION_COPY_TO_LEFT)
     {
-        OnCommand(CMD_COPY_LEFT, 0);
+        OnCommand(CMD_COPY_LEFT, IsAppend());
         return true;
     }
     if (action == VIEW_ACTION_COPY_TO_RIGHT)
     {
-        OnCommand(CMD_COPY_RIGHT, 0);
+        OnCommand(CMD_COPY_RIGHT, IsAppend());
         return true;
     }
     return action == VIEW_ACTION_REDRAW;
@@ -341,6 +414,7 @@ void CFilePage::OnIdle()
         m_compareTime = static_cast<int>(GetTickCount() - begin);
         AfterChange();
     }
+    UpdateRecovery();
 }
 
 bool CFilePage::GetCaretRect(D2D1_RECT_F& rect) const
@@ -440,6 +514,7 @@ void CFilePage::PinLine()
     }
     m_pinLine = -1;
     m_view.SetPendingPin(SIDE_LEFT, -1);
+    m_host.SetMessage(L"두 줄을 맞췄습니다. 같은 줄에서 다시 하면 풀립니다");
 }
 
 void CFilePage::ChooseEncoding(Side side)
@@ -557,6 +632,8 @@ bool CFilePage::SaveSide(Side side)
         m_host.ShowError(L"저장하지 못했습니다. 읽기 전용이거나 다른 프로그램이 쓰고 있는지 확인해 주십시오.\n" + file.GetPath());
         return false;
     }
+    m_recoveryRevision = -1;
+    UpdateRecovery();
     m_host.SetMessage(L"저장했습니다  " + file.GetPath());
     return true;
 }
@@ -893,10 +970,10 @@ bool CFilePage::OnCommand(int command, int value)
         m_view.GoToNext();
         break;
     case CMD_COPY_LEFT:
-        m_document.CopyHunk(m_view.GetCurrentHunk(), SIDE_RIGHT);
+        m_document.CopyHunk(m_view.GetCurrentHunk(), SIDE_RIGHT, value != 0);
         break;
     case CMD_COPY_RIGHT:
-        m_document.CopyHunk(m_view.GetCurrentHunk(), SIDE_LEFT);
+        m_document.CopyHunk(m_view.GetCurrentHunk(), SIDE_LEFT, value != 0);
         break;
     case CMD_COPY_ROWS_LEFT:
         CopyRows(SIDE_RIGHT);

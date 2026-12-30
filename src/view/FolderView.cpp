@@ -72,6 +72,119 @@ FolderFilter CFolderView::GetFilter() const
     return m_filter;
 }
 
+void CFolderView::SetNameFilter(const std::wstring& text)
+{
+    std::wstring word;
+
+    m_include.clear();
+    m_exclude.clear();
+    for (wchar_t c : text + L";")
+    {
+        if (c != L';')
+        {
+            word.push_back(static_cast<wchar_t>(towlower(c)));
+            continue;
+        }
+
+        size_t begin = word.find_first_not_of(L' ');
+        size_t end = word.find_last_not_of(L' ');
+        std::wstring pattern;
+        if (begin != std::wstring::npos)
+        {
+            pattern = word.substr(begin, end - begin + 1);
+        }
+        word.clear();
+
+        bool isExclude = !pattern.empty() && pattern[0] == L'-';
+        if (isExclude)
+        {
+            pattern.erase(0, 1);
+        }
+        if (pattern.empty())
+        {
+            continue;
+        }
+        if (pattern.find_first_of(L"*?") == std::wstring::npos)
+        {
+            pattern = L"*" + pattern + L"*";
+        }
+        if (isExclude)
+        {
+            m_exclude.push_back(pattern);
+        }
+        else
+        {
+            m_include.push_back(pattern);
+        }
+    }
+    BuildItems();
+    LimitScroll();
+}
+
+// 별표는 아무 글자 여러 개, 물음표는 한 개에 맞는다
+static bool MatchName(const wchar_t* pattern, const wchar_t* name)
+{
+    const wchar_t* star = nullptr;
+    const wchar_t* retry = nullptr;
+
+    while (*name != L'\0')
+    {
+        if (*pattern == L'*')
+        {
+            star = pattern;
+            retry = name;
+            ++pattern;
+            continue;
+        }
+        if (*pattern == L'?' || *pattern == *name)
+        {
+            ++pattern;
+            ++name;
+            continue;
+        }
+        if (star == nullptr)
+        {
+            return false;
+        }
+
+        // 맞지 않으면 앞의 별표가 한 글자를 더 먹은 것으로 보고 다시 맞춰 본다
+        pattern = star + 1;
+        ++retry;
+        name = retry;
+    }
+    while (*pattern == L'*')
+    {
+        ++pattern;
+    }
+    return *pattern == L'\0';
+}
+
+bool CFolderView::IsNameShown(const std::wstring& name) const
+{
+    std::wstring lower = name;
+    bool included = m_include.empty();
+
+    for (wchar_t& c : lower)
+    {
+        c = static_cast<wchar_t>(towlower(c));
+    }
+    for (const std::wstring& pattern : m_exclude)
+    {
+        if (MatchName(pattern.c_str(), lower.c_str()))
+        {
+            return false;
+        }
+    }
+    for (const std::wstring& pattern : m_include)
+    {
+        if (MatchName(pattern.c_str(), lower.c_str()))
+        {
+            included = true;
+        }
+    }
+    return included;
+}
+
 // 거르기와 접기를 적용해 보일 줄을 정한다.
 // 보이는 파일이 하나라도 있는 폴더는 함께 보여야 어디에 있는 파일인지 알 수 있다.
 void CFolderView::BuildItems()
@@ -85,6 +198,18 @@ void CFolderView::BuildItems()
         const FolderEntry& entry = m_entries[index];
         bool oneSide = entry.state == FOLDER_LEFT_ONLY || entry.state == FOLDER_RIGHT_ONLY;
 
+        // 이름으로 거를 때 폴더는 맞는 파일이 안에 있을 때만 보인다
+        bool isFiltered = !m_include.empty() || !m_exclude.empty();
+        bool isHiddenName = isFiltered && (entry.isFolder || !IsNameShown(entry.name));
+
+        if (isHiddenName)
+        {
+            if (visible[index] && entry.parent >= 0)
+            {
+                visible[entry.parent] = true;
+            }
+            continue;
+        }
         if (m_filter == FOLDER_SHOW_ALL || oneSide)
         {
             visible[index] = true;

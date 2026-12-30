@@ -256,6 +256,31 @@ bool CDiffEngine::IsPairLess(const Pair& a, const Pair& b)
     return a.left < b.left;
 }
 
+static bool IsNameChar(wchar_t c)
+{
+    return c == L'_' || iswalnum(c);
+}
+
+// 이름 전체가 같을 때만 바꾼다. Count 를 바꾸면서 CountMax 까지 건드리면 안 된다.
+static void ReplaceName(std::wstring& text, const RenamePair& rename)
+{
+    size_t length = rename.from.size();
+    size_t at = text.find(rename.from);
+
+    while (length > 0 && at != std::wstring::npos)
+    {
+        bool startsName = at == 0 || !IsNameChar(text[at - 1]);
+        bool endsName = at + length == text.size() || !IsNameChar(text[at + length]);
+        size_t next = at + 1;
+        if (startsName && endsName)
+        {
+            text.replace(at, length, rename.to);
+            next = at + rename.to.size();
+        }
+        at = text.find(rename.from, next);
+    }
+}
+
 // 무시하기로 한 것을 뺀 비교용 문자열을 만든다. 두 줄의 이 문자열이 같으면 같은 줄로 취급한다.
 std::vector<std::wstring> CDiffEngine::MakeKeys(const std::vector<std::wstring>& lines, const DiffOptions& options)
 {
@@ -299,6 +324,10 @@ std::vector<std::wstring> CDiffEngine::MakeKeys(const std::vector<std::wstring>&
         for (const std::wregex& pattern : patterns)
         {
             key = std::regex_replace(key, pattern, L"");
+        }
+        for (const RenamePair& rename : options.renames)
+        {
+            ReplaceName(key, rename);
         }
         if (options.ignoreSpace)
         {

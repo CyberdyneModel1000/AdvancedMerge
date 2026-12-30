@@ -27,6 +27,9 @@ public:
     void SetEntries(const std::vector<FolderEntry>& entries);
     void SetFilter(FolderFilter filter);
     FolderFilter GetFilter() const;
+
+    // 이름으로 거른다. 예: *.cpp;*.h;-*Test*  앞에 - 를 붙이면 뺀다. 별표가 없으면 이름에 들어 있는지 본다.
+    void SetNameFilter(const std::wstring& text);
     void Draw();
 
     // 새 폴더를 열 때 고른 줄과 접은 폴더를 잊는다
@@ -57,6 +60,7 @@ public:
 
 private:
     void BuildItems();
+    bool IsNameShown(const std::wstring& name) const;
     void LimitScroll();
     float GetMaxScroll() const;
     int FindItemAt(float x, float y) const;
@@ -78,6 +82,8 @@ private:
 
     std::wstring m_selected;
     FolderFilter m_filter = FOLDER_SHOW_ALL;
+    std::vector<std::wstring> m_include;
+    std::vector<std::wstring> m_exclude;
     float m_scroll = 0.0f;
     bool m_dragBar = false;
 };
