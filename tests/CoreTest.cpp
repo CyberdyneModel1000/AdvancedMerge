@@ -3,6 +3,7 @@
 
 #include "../src/core/Document.h"
 #include "../src/core/FolderCompare.h"
+#include "../src/core/MergeEngine.h"
 
 #include <cstdio>
 #include <random>
@@ -184,6 +185,9 @@ static void TestWords()
 // 모든 묶음을 한쪽으로 복사하면 내용이 같아지고, 전부 되돌리면 처음 바이트로 돌아가야 한다
 static void TestCopyAndUndo()
 {
+    Side side = SIDE_LEFT;
+    TextPos caret;
+
     std::mt19937 random(7);
     std::wstring pathA = L"am_test_a.txt";
     std::wstring pathB = L"am_test_b.txt";
@@ -248,7 +252,7 @@ static void TestCopyAndUndo()
 
         while (document.CanUndo())
         {
-            document.Undo();
+            document.Undo(side, caret);
         }
         Check(!document.IsModified(SIDE_LEFT) && !document.IsModified(SIDE_RIGHT), "undo clean");
 
@@ -273,7 +277,7 @@ static void TestCopyAndUndo()
     Check(!document.IsModified(SIDE_RIGHT), "saved clean");
     Check(ReadBytes(pathB) == "one\ntwo\n", "saved bytes");
     Check(GetFileAttributesW((pathB + L".amtmp").c_str()) == INVALID_FILE_ATTRIBUTES, "no temp");
-    document.Undo();
+    document.Undo(side, caret);
     Check(document.IsModified(SIDE_RIGHT), "undo after save");
 
     DeleteFileW(pathA.c_str());
@@ -338,7 +342,7 @@ static void TestFolderCompare()
     WriteBytes(roots[SIDE_LEFT] + L"\\only.txt", "a");
 
     CFolderCompare compare;
-    compare.Start(roots[SIDE_LEFT], roots[SIDE_RIGHT], true, nullptr, WM_NULL);
+    compare.Start(roots[SIDE_LEFT], roots[SIDE_RIGHT], true, nullptr, WM_NULL, 0);
     while (compare.IsRunning())
     {
         Sleep(5);
@@ -356,11 +360,167 @@ static void TestFolderCompare()
     }
 }
 
+static void OpenText(CDocument& document, const std::string& left, const std::string& right)
+{
+    document.OpenMemory(SIDE_LEFT, L"a.cpp", left);
+    document.OpenMemory(SIDE_RIGHT, L"b.cpp", right);
+}
+
+static std::string GetBytes(const CDocument& document, Side side)
+{
+    std::string bytes;
+    int badLine = 0;
+
+    document.GetFile(side).Encode(bytes, badLine);
+    return bytes;
+}
+
+static void TestEdit()
+{
+    CDocument document;
+    Side side = SIDE_LEFT;
+    TextPos caret;
+
+    OpenText(document, "one\r\ntwo\r\n", "one\r\ntwo\r\n");
+    caret = document.EditText(SIDE_LEFT, { 0, 3 }, { 0, 3 }, L"x", true);
+    caret = document.EditText(SIDE_LEFT, caret, caret, L"y", true);
+    Check(GetBytes(document, SIDE_LEFT) == "onexy\r\ntwo\r\n", "typing");
+    Check(document.GetRows()[0].kind == ROW_MODIFIED && document.NeedsCompare(), "quick row");
+    document.CompareNow();
+    Check(document.GetDiffCount() == 1, "typing compare");
+    document.Undo(side, caret);
+    Check(GetBytes(document, SIDE_LEFT) == "one\r\ntwo\r\n" && !document.IsModified(SIDE_LEFT), "typing undone at once");
+    document.Redo(side, caret);
+    Check(GetBytes(document, SIDE_LEFT) == "onexy\r\ntwo\r\n", "typing redo");
+    document.Undo(side, caret);
+
+    // 줄을 나누고 합치고, 여러 줄을 붙여 넣는다
+    caret = document.EditText(SIDE_LEFT, { 1, 1 }, { 1, 1 }, L"\r\n", false);
+    Check(GetBytes(document, SIDE_LEFT) == "one\r\nt\r\nwo\r\n" && caret.line == 2 && caret.column == 0, "split line");
+    document.EditText(SIDE_LEFT, { 0, 1 }, { 2, 1 }, L"A\nB", false);
+    Check(GetBytes(document, SIDE_LEFT) == "oA\r\nBo\r\n", "paste over lines");
+    Check(document.GetText(SIDE_LEFT, { 0, 1 }, { 1, 1 }) == L"A\r\nB", "get text");
+
+    // 빈 파일에 쓰기 시작하기
+    OpenText(document, "", "x");
+    document.EditText(SIDE_LEFT, { 0, 0 }, { 0, 0 }, L"x", true);
+    document.CompareNow();
+    Check(GetBytes(document, SIDE_LEFT) == "x" && document.GetHunks().empty(), "edit empty file");
+
+    // 무작위로 고친 뒤 모두 되돌리면 처음과 같아야 한다
+    std::mt19937 random(7);
+    std::string original = "a\r\nbb\r\nccc\r\nd";
+    OpenText(document, original, "a\r\nccc\r\n");
+    for (int i = 0; i < 500; ++i)
+    {
+        Side target = static_cast<Side>(random() % 2);
+        const std::vector<TextLine>& lines = document.GetFile(target).lines;
+        TextPos begin;
+        if (!lines.empty())
+        {
+            begin.line = random() % lines.size();
+            begin.column = random() % (lines[begin.line].text.size() + 1);
+        }
+        TextPos end = begin;
+        if (!lines.empty() && random() % 2 == 0)
+        {
+            end.line = begin.line + random() % (lines.size() - begin.line);
+            end.column = static_cast<int>(lines[end.line].text.size());
+        }
+        const wchar_t* const texts[] = { L"q", L"\n", L"", L"r\ns" };
+        document.EditText(target, begin, end, texts[random() % 4], random() % 2 == 0);
+        if (random() % 5 == 0)
+        {
+            document.CopyAll(target, false);
+            Check(document.GetHunks().empty(), "copy all");
+        }
+    }
+    while (document.CanUndo())
+    {
+        document.Undo(side, caret);
+    }
+    Check(GetBytes(document, SIDE_LEFT) == original && GetBytes(document, SIDE_RIGHT) == "a\r\nccc\r\n", "undo everything");
+    Check(!document.IsModified(SIDE_LEFT) && !document.IsModified(SIDE_RIGHT), "undo clears modified");
+}
+
+static void TestFind()
+{
+    CDocument document;
+    FindOptions options;
+
+    OpenText(document, "Foo foo\nfoobar\n", "none\n");
+    Check(document.Find(L"foo", options).size() == 3, "find ignore case");
+    options.matchCase = true;
+    options.wholeWord = true;
+    Check(document.Find(L"foo", options).size() == 1, "find whole word");
+    options = FindOptions();
+    options.useRegex = true;
+    Check(document.Find(L"fo+b", options).size() == 1 && document.Find(L"(", options).empty(), "find regex");
+    Check(document.ReplaceAll(SIDE_LEFT, L"(o+)", L"<$1>", options) == 3, "replace count");
+    Check(GetBytes(document, SIDE_LEFT) == "F<oo> f<oo>\nf<oo>bar\n", "replace text");
+}
+
+static void TestMovesAndPins()
+{
+    CDocument document;
+    OpenText(document, "void A()\n{\n  one();\n}\nstep1();\nstep2();\nstep3();\nstep4();\nstep5();\n", "step1();\nstep2();\nstep3();\nstep4();\nstep5();\nvoid A()\n{\n  one();\n}\n");
+    int moved = 0;
+    for (const DiffRow& row : document.GetRows())
+    {
+        if (row.moved >= 0)
+        {
+            ++moved;
+        }
+    }
+    Check(moved == 8, "moved block");
+
+    OpenText(document, "alpha\nbeta\n", "gamma\ndelta\n");
+    document.TogglePin(0, 1);
+    Check(document.GetRowOfLine(SIDE_LEFT, 0) == document.GetRowOfLine(SIDE_RIGHT, 1), "pin");
+    document.TogglePin(0, 1);
+    Check(document.GetRowOfLine(SIDE_LEFT, 0) != document.GetRowOfLine(SIDE_RIGHT, 1), "unpin");
+
+    DiffOptions options;
+    options.ignorePatterns.push_back(L"\\d+");
+    document.SetOptions(options);
+    OpenText(document, "build 12\n", "build 345\n");
+    Check(document.GetDiffCount() == 0, "ignore pattern");
+}
+
+static void TestMerge()
+{
+    wchar_t temp[MAX_PATH] = {};
+    GetTempPathW(MAX_PATH, temp);
+    std::wstring folder = temp;
+    CMergeEngine merge;
+    std::wstring error;
+    int badLine = 0;
+
+    WriteBytes(folder + L"base.txt", "1\n2\n3\n4\n5\n6\n7\n");
+    WriteBytes(folder + L"left.txt", "1\n2L\n3\n4\n5L\n6\n7\n");
+    WriteBytes(folder + L"right.txt", "1\n2\n3\n4\n5R\n6\n7\n8\n");
+    Check(merge.Open(folder + L"left.txt", folder + L"base.txt", folder + L"right.txt", error), "merge open");
+    Check(merge.GetConflicts() == 1 && merge.GetOpenConflicts() == 1, "merge conflict count");
+    for (size_t i = 0; i < merge.GetChunks().size(); ++i)
+    {
+        if (merge.GetChunks()[i].kind == MERGE_CONFLICT)
+        {
+            merge.SetChoice(static_cast<int>(i), CHOICE_RIGHT_LEFT);
+        }
+    }
+    Check(merge.Save(folder + L"out.txt", badLine) == SAVE_OK, "merge save");
+    Check(ReadBytes(folder + L"out.txt") == "1\n2L\n3\n4\n5R\n5L\n6\n7\n8\n", "merge result");
+}
+
 int main()
 {
     TestRoundTrip();
     TestIgnoredLines();
     TestFolderCompare();
+    TestEdit();
+    TestFind();
+    TestMovesAndPins();
+    TestMerge();
     TestRandomDiff();
     TestAlignment();
     TestOptions();

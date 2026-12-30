@@ -1,15 +1,28 @@
 // 프로그램의 시작점. 명령줄을 읽어 할 일을 정한다.
 //
-//   AdvancedMerge.exe 왼쪽 오른쪽              두 파일 또는 두 폴더를 비교한다
-//   AdvancedMerge.exe --shell-select 파일     우클릭 메뉴에서 첫 파일로 고른다 (창 없음)
-//   AdvancedMerge.exe --shell-compare 파일    첫 파일과 이 파일을 비교한다
-//   AdvancedMerge.exe --register             우클릭 메뉴를 등록한다 (창 없음)
-//   AdvancedMerge.exe --unregister           우클릭 메뉴를 지운다 (창 없음)
+//   AdvancedMerge.exe 왼쪽 오른쪽
+//       두 파일 또는 두 폴더를 비교한다. 이미 떠 있는 창이 있으면 그 창의 새 탭으로 연다.
+//   AdvancedMerge.exe --merge 왼쪽 원본 오른쪽 [--output 결과]
+//       세 파일을 합친다
+//   AdvancedMerge.exe --git 폴더
+//       저장소 화면을 연다
+//   AdvancedMerge.exe --report 파일.html 왼쪽 오른쪽
+//       창 없이 두 파일의 비교 보고서를 만든다
+//   AdvancedMerge.exe --shell-select 경로 / --shell-compare 경로
+//       우클릭 메뉴가 부른다
+//   AdvancedMerge.exe --register / --unregister
+//       우클릭 메뉴를 등록하거나 지운다
 //
-// 창을 닫을 때 종료 코드는 두 파일이 같으면 0, 다르면 1 이다.
+// 함께 쓸 수 있는 것
+//   --wait               따로 새 창을 띄우고, 닫힐 때까지 끝나지 않는다. git difftool 이 쓴다.
+//   --line 번호          그 줄로 이동한다
+//   --title-left 이름, --title-right 이름
+//
+// 종료 코드는 두 파일이 같으면 0, 다르면 1 이다. 병합은 충돌 없이 저장했으면 0, 아니면 1 이다.
 
 #include "MainWindow.h"
 #include "ShellMenu.h"
+#include "../core/Report.h"
 
 #include <commctrl.h>
 #include <objbase.h>
@@ -29,11 +42,75 @@ static std::vector<std::wstring> GetArguments()
     return arguments;
 }
 
+// 떠 있는 창에 경로를 넘긴다. 받아 줄 창이 없으면 false
+static bool SendToRunning(const OpenRequest& request)
+{
+    HWND window = FindWindowW(CMainWindow::GetClassName(), nullptr);
+    COPYDATASTRUCT data = {};
+    DWORD_PTR accepted = 0;
+    DWORD process = 0;
+
+    if (window == nullptr || request.left.empty())
+    {
+        return false;
+    }
+
+    // 떠 있는 창은 작업 폴더가 다르므로 전체 경로로 바꿔서 넘긴다
+    std::wstring paths[] = { request.left, request.right };
+    for (std::wstring& path : paths)
+    {
+        std::wstring full(32768, L'\0');
+        if (!path.empty())
+        {
+            full.resize(GetFullPathNameW(path.c_str(), static_cast<DWORD>(full.size()), &full[0], nullptr));
+            path = full;
+        }
+    }
+
+    std::wstring text = paths[0];
+    text.push_back(L'\0');
+    text += paths[1];
+    text.push_back(L'\0');
+    data.cbData = static_cast<DWORD>(text.size() * sizeof(wchar_t));
+    data.lpData = &text[0];
+
+    // 앞으로 나올 권한을 넘겨주지 않으면 작업 표시줄에서 깜빡이기만 한다
+    GetWindowThreadProcessId(window, &process);
+    AllowSetForegroundWindow(process);
+    if (SendMessageTimeoutW(window, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&data), SMTO_ABORTIFHUNG, 3000, &accepted) == 0)
+    {
+        return false;
+    }
+    return accepted != 0;
+}
+
+static int MakeReport(const std::wstring& path, const OpenRequest& request)
+{
+    CDocument document;
+    Settings settings;
+    std::wstring error;
+
+    LoadSettings(settings);
+    document.SetOptions(settings.options);
+    if (!document.Open(SIDE_LEFT, request.left, error) || !document.Open(SIDE_RIGHT, request.right, error))
+    {
+        return 3;
+    }
+    if (!SaveFileReport(document, path))
+    {
+        return 3;
+    }
+    return static_cast<int>(document.GetDiffCount() > 0);
+}
+
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int show)
 {
     std::vector<std::wstring> arguments = GetArguments();
-    std::wstring left;
-    std::wstring right;
+    std::vector<std::wstring> paths;
+    std::wstring report;
+    OpenRequest request;
+    bool wait = false;
+    bool merge = false;
 
     if (!arguments.empty() && arguments[0] == L"--register")
     {
@@ -48,21 +125,79 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int show)
     {
         return static_cast<int>(!SelectForCompare(arguments[1]));
     }
-    if (arguments.size() >= 2 && arguments[0] == L"--shell-compare")
+
+    for (size_t i = 0; i < arguments.size(); ++i)
     {
-        left = TakeSelected();
-        right = arguments[1];
+        const std::wstring& argument = arguments[i];
+        std::wstring next;
+        if (i + 1 < arguments.size())
+        {
+            next = arguments[i + 1];
+        }
+
+        if (argument == L"--wait")
+        {
+            wait = true;
+        }
+        else if (argument == L"--merge")
+        {
+            merge = true;
+        }
+        else if (argument == L"--shell-compare")
+        {
+            paths.push_back(TakeSelected());
+        }
+        else if (argument == L"--output")
+        {
+            request.output = next;
+            ++i;
+        }
+        else if (argument == L"--git")
+        {
+            request.git = next;
+            ++i;
+        }
+        else if (argument == L"--report")
+        {
+            report = next;
+            ++i;
+        }
+        else if (argument == L"--line")
+        {
+            request.line = _wtoi(next.c_str());
+            ++i;
+        }
+        else if (argument == L"--title-left")
+        {
+            request.leftName = next;
+            ++i;
+        }
+        else if (argument == L"--title-right")
+        {
+            request.rightName = next;
+            ++i;
+        }
+        else
+        {
+            paths.push_back(argument);
+        }
     }
-    else
+
+    paths.resize(3);
+    request.left = paths[0];
+    request.right = paths[1];
+    if (merge)
     {
-        if (arguments.size() >= 1)
-        {
-            left = arguments[0];
-        }
-        if (arguments.size() >= 2)
-        {
-            right = arguments[1];
-        }
+        request.base = paths[1];
+        request.right = paths[2];
+    }
+    if (!report.empty())
+    {
+        return MakeReport(report, request);
+    }
+    if (!wait && !merge && request.git.empty() && request.line == 0 && SendToRunning(request))
+    {
+        return 0;
     }
 
     InitCommonControls();
@@ -75,6 +210,6 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int show)
     {
         return 1;
     }
-    window.OpenFiles(left, right);
+    window.Open(request);
     return window.Run();
 }

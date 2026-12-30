@@ -23,13 +23,22 @@ add_library(core STATIC
     src/core/TextFile.cpp
     src/core/DiffEngine.cpp
     src/core/Document.cpp
-    src/core/FolderCompare.cpp)
+    src/core/FolderCompare.cpp
+    src/core/MergeEngine.cpp
+    src/core/Process.cpp
+    src/core/Report.cpp)
 
 add_executable(AdvancedMerge WIN32
     src/view/Canvas.cpp
     src/view/CompareView.cpp
     src/view/FolderView.cpp
     src/view/Theme.cpp
+    src/view/Ui.cpp
+    src/app/Dialogs.cpp
+    src/app/FilePage.cpp
+    src/app/FolderPage.cpp
+    src/app/GitPage.cpp
+    src/app/MergePage.cpp
     src/app/Main.cpp
     src/app/MainWindow.cpp
     src/app/Settings.cpp
@@ -44,7 +53,7 @@ endif()
 if(MINGW)
     target_link_options(AdvancedMerge PRIVATE -municode)
 endif()
-target_link_libraries(AdvancedMerge PRIVATE core d2d1 dwrite comctl32 comdlg32 dwmapi shell32 ole32 uuid)
+target_link_libraries(AdvancedMerge PRIVATE core d2d1 dwrite comctl32 comdlg32 dwmapi imm32 shell32 ole32 uuid)
 
 add_executable(CoreTest tests/CoreTest.cpp)
 target_link_libraries(CoreTest PRIVATE core)

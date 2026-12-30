@@ -24,6 +24,28 @@ struct Hunk
     RowKind kind = ROW_MODIFIED;
 };
 
+// 글자 하나의 위치
+struct TextPos
+{
+    int line = 0;
+    int column = 0;
+};
+
+struct FindOptions
+{
+    bool matchCase = false;
+    bool wholeWord = false;
+    bool useRegex = false;
+};
+
+struct FindHit
+{
+    Side side = SIDE_LEFT;
+    int line = 0;
+    int column = 0;
+    int length = 0;
+};
+
 class CDocument
 {
 public:
@@ -39,10 +61,44 @@ public:
     // 묶음 하나를 from 쪽에서 반대쪽으로 복사한다
     void CopyHunk(int hunk, Side from);
 
+    // 화면의 행 범위만 복사한다. end 는 포함하지 않는다.
+    void CopyRows(int begin, int end, Side from);
+
+    // 모든 차이를 한꺼번에 복사한다. onlyMinor 면 무시하기로 한 차이만 복사한다. 되돌리기는 한 번에 된다.
+    void CopyAll(Side from, bool onlyMinor);
+
+    // begin 부터 end 앞까지를 text 로 바꾼다. 바뀐 뒤 커서가 있을 자리를 돌려준다.
+    // typing 이면 이어서 친 글자를 되돌리기 한 번으로 묶는다.
+    TextPos EditText(Side side, TextPos begin, TextPos end, const std::wstring& text, bool typing);
+    std::wstring GetText(Side side, TextPos begin, TextPos end) const;
+
+    // 한 줄만 고쳤을 때는 그 줄만 먼저 갱신하고 전체 비교를 미룬다. 미뤄 둔 비교가 있으면 지금 한다.
+    bool NeedsCompare() const;
+    void CompareNow();
+
+    // 바로 앞의 변경이 한 줄만 갱신한 것이면 그 행. 아니면 -1
+    int GetQuickRow() const;
+
+    std::vector<FindHit> Find(const std::wstring& text, const FindOptions& options) const;
+
+    // 찾은 곳을 모두 바꾸고 바꾼 수를 돌려준다
+    int ReplaceAll(Side side, const std::wstring& text, const std::wstring& to, const FindOptions& options);
+
+    // 두 줄을 직접 맞춘다. 이미 맞춘 줄이면 푼다.
+    void TogglePin(int left, int right);
+    void ClearPins();
+    bool IsPinned(Side side, int line) const;
+
+    // 파일이 아닌 내용을 한쪽에 넣는다
+    void OpenMemory(Side side, const std::wstring& name, const std::string& bytes);
+    bool ReloadAs(Side side, TextEncoding encoding, std::wstring& error);
+
     bool CanUndo() const;
     bool CanRedo() const;
-    void Undo();
-    void Redo();
+
+    // 되돌린 자리를 알 수 있도록 바뀐 쪽과 커서 자리를 돌려준다. 되돌릴 것이 없으면 false
+    bool Undo(Side& side, TextPos& caret);
+    bool Redo(Side& side, TextPos& caret);
 
     void SwapSides();
 
@@ -61,6 +117,9 @@ public:
     // 무시하기로 한 것을 뺀 진짜 차이의 수
     int GetDiffCount() const;
 
+    // 그 쪽의 줄이 몇 번째 행에 있는지
+    int GetRowOfLine(Side side, int line) const;
+
     // 내용이 바뀔 때마다 1씩 늘어난다. 화면이 저장해 둔 글자 배치를 버려야 하는지 판단할 때 쓴다.
     int GetRevision() const;
 
@@ -72,7 +131,17 @@ private:
         int begin = 0;
         std::vector<TextLine> before;
         std::vector<TextLine> after;
+        TextPos caretBefore;
+        TextPos caretAfter;
+        bool typing = false;
+
+        // 같은 번호의 변경은 함께 되돌린다. 0 이면 혼자다.
+        int group = 0;
     };
+
+    void PushEdit(const Edit& edit);
+    void CopyRange(const Hunk& range, Side from);
+    void BuildHunks();
 
     void Compare();
     void ReplaceLines(Side side, int begin, const std::vector<TextLine>& from, const std::vector<TextLine>& to);
@@ -93,4 +162,9 @@ private:
     int m_distance[SIDE_COUNT] = { 0, 0 };
 
     int m_revision = 0;
+    int m_quickRow = -1;
+    bool m_stale = false;
+    int m_group = 0;
+    int m_lastGroup = 0;
+    std::vector<int> m_rowOfLine[SIDE_COUNT];
 };

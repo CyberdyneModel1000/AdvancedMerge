@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cwctype>
+#include <regex>
 #include <unordered_map>
 
 // 두 줄을 짝으로 인정하는 최소 유사도(1000점 만점).
@@ -18,6 +19,9 @@ static const long long MAX_CELLS = 4000000;
 
 // 같은 줄이 반복되는 파일에서 분할이 끝없이 깊어지는 것을 막는 한도
 static const int MAX_DEPTH = 64;
+
+// 옮겨진 블록으로 인정할 최소 줄 수. 작게 잡으면 우연히 같은 줄까지 이동으로 표시된다.
+static const int MIN_MOVE_LINES = 3;
 
 // 줄 안의 단어 비교에서 한쪽 단어 수의 한도. 넘으면 앞뒤 공통 부분만 빼고 전부 다르다고 본다.
 static const size_t MAX_WORDS = 600;
@@ -37,6 +41,11 @@ static bool IsIgnoredLine(const std::wstring& text, const std::wstring& key, con
 
     // 주석을 지워서 비게 된 줄만 무시한다. 원래 빈 줄이면 공백 규칙이 정할 일이다.
     return options.ignoreComment && text.find_first_not_of(L" \t") != std::wstring::npos;
+}
+
+static bool IsPinLess(const LinePin& a, const LinePin& b)
+{
+    return a.left < b.left;
 }
 
 std::vector<DiffRow> CDiffEngine::Compare(const std::vector<std::wstring>& left, const std::vector<std::wstring>& right, const DiffOptions& options)
@@ -66,7 +75,24 @@ std::vector<DiffRow> CDiffEngine::Compare(const std::vector<std::wstring>& left,
     int leftCount = static_cast<int>(left.size());
     int rightCount = static_cast<int>(right.size());
 
-    Split(0, leftCount, 0, rightCount, 0);
+    // 사용자가 정한 짝을 먼저 놓고, 그 사이를 따로따로 맞춘다. 순서가 엇갈리는 짝은 함께 놓을 수 없어 뺀다.
+    std::vector<LinePin> pins = options.pins;
+    int leftDone = 0;
+    int rightDone = 0;
+
+    std::sort(pins.begin(), pins.end(), IsPinLess);
+    for (const LinePin& pin : pins)
+    {
+        if (pin.left < leftDone || pin.right < rightDone || pin.left >= leftCount || pin.right >= rightCount)
+        {
+            continue;
+        }
+        Split(leftDone, pin.left, rightDone, pin.right, 0);
+        m_pairs.push_back({ pin.left, pin.right });
+        leftDone = pin.left + 1;
+        rightDone = pin.right + 1;
+    }
+    Split(leftDone, leftCount, rightDone, rightCount, 0);
     std::sort(m_pairs.begin(), m_pairs.end(), IsPairLess);
 
     // 짝 목록을 화면에 놓일 순서대로 펼친다. 짝 사이에 남은 줄은 삭제를 먼저, 추가를 나중에 둔다.
@@ -126,7 +152,103 @@ std::vector<DiffRow> CDiffEngine::Compare(const std::vector<std::wstring>& left,
         ++nextRight;
     }
 
+    if (options.findMoves)
+    {
+        FindMoves(rows);
+    }
     return rows;
+}
+
+// 삭제된 줄 묶음이 다른 곳에 그대로 추가되어 있으면 옮겨진 것으로 표시한다.
+// 추가된 줄을 차례로 보면서, 같은 내용으로 시작하는 삭제된 줄을 찾아 이어지는 만큼 늘려 본다.
+void CDiffEngine::FindMoves(std::vector<DiffRow>& rows) const
+{
+    std::unordered_map<int, std::vector<int>> removed;
+    std::vector<int> removedRows(m_lines[SIDE_LEFT].size(), -1);
+    std::vector<int> addedRows(m_lines[SIDE_RIGHT].size(), -1);
+
+    for (size_t i = 0; i < rows.size(); ++i)
+    {
+        if (rows[i].kind == ROW_REMOVED)
+        {
+            int line = rows[i].line[SIDE_LEFT];
+            removedRows[line] = static_cast<int>(i);
+            if (m_lines[SIDE_LEFT][line].weight > 1)
+            {
+                removed[m_lines[SIDE_LEFT][line].id].push_back(line);
+            }
+        }
+        if (rows[i].kind == ROW_ADDED)
+        {
+            addedRows[rows[i].line[SIDE_RIGHT]] = static_cast<int>(i);
+        }
+    }
+
+    int rightCount = static_cast<int>(addedRows.size());
+    int leftCount = static_cast<int>(removedRows.size());
+    int right = 0;
+    while (right < rightCount)
+    {
+        int bestLeft = -1;
+        int bestLength = 0;
+
+        auto found = removed.find(m_lines[SIDE_RIGHT][right].id);
+        if (addedRows[right] >= 0 && found != removed.end())
+        {
+            for (int left : found->second)
+            {
+                int length = 0;
+                while (left + length < leftCount && right + length < rightCount && removedRows[left + length] >= 0 && addedRows[right + length] >= 0
+                    && rows[removedRows[left + length]].moved < 0 && m_lines[SIDE_LEFT][left + length].id == m_lines[SIDE_RIGHT][right + length].id)
+                {
+                    ++length;
+                }
+                if (length > bestLength)
+                {
+                    bestLength = length;
+                    bestLeft = left;
+                }
+            }
+        }
+        if (bestLength < MIN_MOVE_LINES)
+        {
+            ++right;
+            continue;
+        }
+
+        for (int k = 0; k < bestLength; ++k)
+        {
+            rows[removedRows[bestLeft + k]].moved = right + k;
+            rows[addedRows[right + k]].moved = bestLeft + k;
+        }
+        right += bestLength;
+    }
+}
+
+bool CDiffEngine::IsValidPattern(const std::wstring& pattern)
+{
+    try
+    {
+        std::wregex test(pattern);
+    }
+    catch (const std::regex_error&)
+    {
+        return false;
+    }
+    return true;
+}
+
+RowKind CDiffEngine::GetPairKind(const std::wstring& left, const std::wstring& right, const DiffOptions& options)
+{
+    if (left == right)
+    {
+        return ROW_SAME;
+    }
+    if (MakeKeys({ left }, options)[0] == MakeKeys({ right }, options)[0])
+    {
+        return ROW_MINOR;
+    }
+    return ROW_MODIFIED;
 }
 
 bool CDiffEngine::IsPairLess(const Pair& a, const Pair& b)
@@ -138,7 +260,16 @@ bool CDiffEngine::IsPairLess(const Pair& a, const Pair& b)
 std::vector<std::wstring> CDiffEngine::MakeKeys(const std::vector<std::wstring>& lines, const DiffOptions& options)
 {
     std::vector<std::wstring> keys;
+    std::vector<std::wregex> patterns;
     bool inComment = false;
+
+    for (const std::wstring& pattern : options.ignorePatterns)
+    {
+        if (IsValidPattern(pattern))
+        {
+            patterns.push_back(std::wregex(pattern));
+        }
+    }
 
     keys.reserve(lines.size());
     for (const std::wstring& line : lines)
@@ -164,6 +295,10 @@ std::vector<std::wstring> CDiffEngine::MakeKeys(const std::vector<std::wstring>&
             {
                 key.pop_back();
             }
+        }
+        for (const std::wregex& pattern : patterns)
+        {
+            key = std::regex_replace(key, pattern, L"");
         }
         if (options.ignoreSpace)
         {

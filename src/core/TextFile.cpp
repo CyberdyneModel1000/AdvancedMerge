@@ -29,6 +29,12 @@ bool CTextFile::Load(const std::wstring& path)
         return false;
     }
 
+    // 다른 파일을 새로 열면 이전에 강제로 정한 인코딩을 잊는다
+    if (path != m_path)
+    {
+        m_forced = false;
+    }
+
     LARGE_INTEGER size = {};
     GetFileSizeEx(file, &size);
     if (size.QuadPart > MAX_FILE_BYTES)
@@ -68,6 +74,7 @@ bool CTextFile::Load(const std::wstring& path)
     CloseHandle(file);
 
     m_path = path;
+    m_isMemory = false;
     m_error.clear();
     Parse(bytes);
     RememberDiskTime();
@@ -103,7 +110,12 @@ void CTextFile::Parse(const std::string& bytes)
             text.push_back(static_cast<wchar_t>(low | (high << 8)));
         }
     }
-    else if (IsValidUtf8(bytes, 0))
+    else if (m_forced && m_forcedEncoding == ENCODING_CP949)
+    {
+        m_encoding = ENCODING_CP949;
+        text = ToWide(bytes.data(), bytes.size(), CODE_PAGE_KOREAN);
+    }
+    else if (IsValidUtf8(bytes, 0) || m_forced)
     {
         // 영문만 있는 파일도 여기로 온다. CP949 와 바이트가 같으므로 문제가 없다.
         m_encoding = ENCODING_UTF8;
@@ -249,6 +261,39 @@ bool CTextFile::Encode(std::string& bytes, int& badLine) const
     return true;
 }
 
+void CTextFile::SetMemory(const std::wstring& name, const std::string& bytes)
+{
+    m_path = name;
+    m_isMemory = true;
+    m_forced = false;
+    Parse(bytes);
+}
+
+bool CTextFile::IsMemory() const
+{
+    return m_isMemory;
+}
+
+void CTextFile::SetPath(const std::wstring& path)
+{
+    m_path = path;
+    m_isMemory = false;
+}
+
+bool CTextFile::LoadAs(TextEncoding encoding)
+{
+    std::wstring path = m_path;
+
+    m_forced = true;
+    m_forcedEncoding = encoding;
+    return Load(path);
+}
+
+void CTextFile::SetEncoding(TextEncoding encoding)
+{
+    m_encoding = encoding;
+}
+
 SaveResult CTextFile::Save(int& badLine)
 {
     std::string bytes;
@@ -309,6 +354,11 @@ SaveResult CTextFile::Save(int& badLine)
 
 bool CTextFile::IsChangedOnDisk() const
 {
+    if (m_isMemory)
+    {
+        return false;
+    }
+
     FILETIME now = {};
 
     if (m_path.empty() || !GetWriteTime(m_path, now))

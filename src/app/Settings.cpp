@@ -10,7 +10,7 @@
 static const wchar_t SECTION_VIEW[] = L"View";
 static const wchar_t SECTION_RULE[] = L"Rule";
 
-static const wchar_t* const COLOR_KEYS[DIFF_COLOR_COUNT] = { L"Added", L"Removed", L"Modified", L"Minor" };
+static const wchar_t* const COLOR_KEYS[DIFF_COLOR_COUNT] = { L"Added", L"Removed", L"Modified", L"Minor", L"Moved" };
 
 const Theme& Settings::GetTheme() const
 {
@@ -28,7 +28,7 @@ float Settings::GetLineHeight() const
     return std::round(GetTheme().lineHeight * zoom / 100.0f);
 }
 
-static std::wstring GetSettingsPath()
+std::wstring GetDataFolder()
 {
     wchar_t folder[MAX_PATH] = {};
 
@@ -39,7 +39,45 @@ static std::wstring GetSettingsPath()
 
     std::wstring path = std::wstring(folder) + L"\\AdvancedMerge";
     CreateDirectoryW(path.c_str(), nullptr);
-    return path + L"\\settings.ini";
+    return path;
+}
+
+static std::wstring GetSettingsPath()
+{
+    std::wstring folder = GetDataFolder();
+
+    if (folder.empty())
+    {
+        return folder;
+    }
+    return folder + L"\\settings.ini";
+}
+
+static std::wstring ReadString(const std::wstring& path, const wchar_t* section, const std::wstring& key)
+{
+    std::vector<wchar_t> text(32768);
+
+    GetPrivateProfileStringW(section, key.c_str(), L"", &text[0], static_cast<DWORD>(text.size()), path.c_str());
+    return &text[0];
+}
+
+void AddRecent(Settings& settings, const std::wstring& left, const std::wstring& right)
+{
+    const size_t MAX_RECENT = 15;
+
+    for (size_t i = settings.recent.size(); i > 0; --i)
+    {
+        const RecentItem& item = settings.recent[i - 1];
+        if (item.left == left && item.right == right)
+        {
+            settings.recent.erase(settings.recent.begin() + (i - 1));
+        }
+    }
+    settings.recent.insert(settings.recent.begin(), RecentItem{ left, right });
+    if (settings.recent.size() > MAX_RECENT)
+    {
+        settings.recent.resize(MAX_RECENT);
+    }
 }
 
 static int ReadInt(const std::wstring& path, const wchar_t* section, const wchar_t* key, int fallback, int low, int high)
@@ -126,6 +164,31 @@ void LoadSettings(Settings& settings)
     wchar_t font[LF_FACESIZE] = {};
     GetPrivateProfileStringW(SECTION_VIEW, L"Font", L"", font, LF_FACESIZE, path.c_str());
     settings.codeFont = font;
+    settings.editLock = ReadInt(path, SECTION_VIEW, L"EditLock", 1, 0, 1) == 1;
+    settings.makeBackup = ReadInt(path, SECTION_VIEW, L"Backup", 1, 0, 1) == 1;
+    settings.showSide = ReadInt(path, SECTION_VIEW, L"ShowSide", 1, 0, 1) == 1;
+    settings.showBottom = ReadInt(path, SECTION_VIEW, L"ShowBottom", 1, 0, 1) == 1;
+    settings.sideWidth = static_cast<float>(ReadInt(path, SECTION_VIEW, L"SideWidth", 250, 120, 1000));
+    settings.bottomHeight = static_cast<float>(ReadInt(path, SECTION_VIEW, L"BottomHeight", 180, 80, 1000));
+    settings.options.findMoves = ReadInt(path, SECTION_RULE, L"FindMoves", 1, 0, 1) == 1;
+
+    settings.options.ignorePatterns.clear();
+    for (int i = 0; i < ReadInt(path, SECTION_RULE, L"PatternCount", 0, 0, 100); ++i)
+    {
+        // 앞뒤 공백도 정규식의 일부일 수 있어 따옴표로 감싸 저장한다. 읽을 때 Windows 가 떼어 준다.
+        settings.options.ignorePatterns.push_back(ReadString(path, SECTION_RULE, L"Pattern" + std::to_wstring(i)));
+    }
+    settings.recent.clear();
+    for (int i = 0; i < 15; ++i)
+    {
+        RecentItem item;
+        item.left = ReadString(path, L"Recent", L"Left" + std::to_wstring(i));
+        item.right = ReadString(path, L"Recent", L"Right" + std::to_wstring(i));
+        if (!item.left.empty() && !item.right.empty())
+        {
+            settings.recent.push_back(item);
+        }
+    }
     settings.maximized = ReadBool(path, SECTION_VIEW, L"Maximized");
     settings.options.ignoreSpace = ReadBool(path, SECTION_RULE, L"IgnoreSpace");
     settings.options.ignoreCase = ReadBool(path, SECTION_RULE, L"IgnoreCase");
@@ -164,6 +227,27 @@ void SaveSettings(const Settings& settings)
     WriteInt(path, SECTION_VIEW, L"Mode", settings.viewMode);
     WritePrivateProfileStringW(SECTION_VIEW, L"ThemeName", settings.GetTheme().name.c_str(), path.c_str());
     WriteInt(path, SECTION_VIEW, L"Zoom", settings.zoom);
+    WriteInt(path, SECTION_VIEW, L"EditLock", static_cast<int>(settings.editLock));
+    WriteInt(path, SECTION_VIEW, L"Backup", static_cast<int>(settings.makeBackup));
+    WriteInt(path, SECTION_VIEW, L"ShowSide", static_cast<int>(settings.showSide));
+    WriteInt(path, SECTION_VIEW, L"ShowBottom", static_cast<int>(settings.showBottom));
+    WriteInt(path, SECTION_VIEW, L"SideWidth", static_cast<int>(settings.sideWidth));
+    WriteInt(path, SECTION_VIEW, L"BottomHeight", static_cast<int>(settings.bottomHeight));
+    WriteInt(path, SECTION_RULE, L"FindMoves", static_cast<int>(settings.options.findMoves));
+    WriteInt(path, SECTION_RULE, L"PatternCount", static_cast<int>(settings.options.ignorePatterns.size()));
+    for (size_t i = 0; i < settings.options.ignorePatterns.size(); ++i)
+    {
+        std::wstring key = L"Pattern" + std::to_wstring(i);
+        std::wstring value = L"\"" + settings.options.ignorePatterns[i] + L"\"";
+        WritePrivateProfileStringW(SECTION_RULE, key.c_str(), value.c_str(), path.c_str());
+    }
+    WritePrivateProfileStringW(L"Recent", nullptr, nullptr, path.c_str());
+    for (size_t i = 0; i < settings.recent.size(); ++i)
+    {
+        std::wstring number = std::to_wstring(i);
+        WritePrivateProfileStringW(L"Recent", (L"Left" + number).c_str(), settings.recent[i].left.c_str(), path.c_str());
+        WritePrivateProfileStringW(L"Recent", (L"Right" + number).c_str(), settings.recent[i].right.c_str(), path.c_str());
+    }
     WriteInt(path, SECTION_RULE, L"SkipBuildFiles", static_cast<int>(settings.skipBuildFiles));
     WritePrivateProfileStringW(SECTION_VIEW, L"Font", settings.codeFont.c_str(), path.c_str());
     WriteInt(path, SECTION_VIEW, L"Width", settings.windowWidth);

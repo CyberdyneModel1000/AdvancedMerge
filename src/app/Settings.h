@@ -5,6 +5,9 @@
 #include "../core/DiffEngine.h"
 #include "../view/Theme.h"
 
+#include <string>
+#include <vector>
+
 // 확대 비율의 한도(퍼센트)
 const int MIN_ZOOM = 50;
 const int MAX_ZOOM = 300;
@@ -25,6 +28,13 @@ enum ViewMode
     VIEW_DIFF_CONTEXT
 };
 
+// 최근에 연 비교
+struct RecentItem
+{
+    std::wstring left;
+    std::wstring right;
+};
+
 struct Settings
 {
     CompareStyle style = STYLE_NORMAL;
@@ -40,6 +50,19 @@ struct Settings
 
     // 코드 글자의 확대 비율(퍼센트)
     int zoom = 100;
+
+    // 켜면 키보드로 글자를 고칠 수 없다. 차이 복사와 저장은 그대로 된다.
+    bool editLock = true;
+
+    // 저장할 때 덮어쓰기 전의 파일을 %APPDATA%\AdvancedMerge\backup 에 남길지
+    bool makeBackup = true;
+
+    bool showSide = true;
+    bool showBottom = true;
+    float sideWidth = 250.0f;
+    float bottomHeight = 180.0f;
+
+    std::vector<RecentItem> recent;
 
     // 폴더 비교에서 빌드 산출물과 .git 같은 관리 폴더를 뺄지
     bool skipBuildFiles = true;
@@ -57,4 +80,10 @@ struct Settings
 };
 
 void LoadSettings(Settings& settings);
+// 최근 목록의 맨 앞에 넣는다. 이미 있으면 앞으로 옮긴다.
+void AddRecent(Settings& settings, const std::wstring& left, const std::wstring& right);
+
+// 설정과 백업을 두는 폴더
+std::wstring GetDataFolder();
+
 void SaveSettings(const Settings& settings);

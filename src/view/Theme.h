@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "../core/Syntax.h"
+
 #include <windows.h>
 
 #include <string>
@@ -15,6 +17,9 @@ enum DiffColor
     DIFF_COLOR_REMOVED,
     DIFF_COLOR_MODIFIED,
     DIFF_COLOR_MINOR,
+
+    // 다른 곳으로 옮겨진 줄
+    DIFF_COLOR_MOVED,
     DIFF_COLOR_COUNT
 };
 
@@ -81,11 +86,20 @@ struct Theme
     // 테두리 없는 단추를 쓰는 테마인지
     bool flatButton = false;
 
-    UINT32 lineColor[DIFF_COLOR_COUNT] = {};
-    UINT32 wordColor[DIFF_COLOR_COUNT] = {};
+    // 편집 영역에서 고른 글자와, 목록에서 고른 줄의 바탕
+    // 지금 탭의 바탕
+    UINT32 tabBack = NO_COLOR;
+
+    UINT32 selection = NO_COLOR;
+    UINT32 selectBack = NO_COLOR;
+
+    UINT32 lineColor[DIFF_COLOR_COUNT] = { NO_COLOR, NO_COLOR, NO_COLOR, NO_COLOR, NO_COLOR };
+    UINT32 wordColor[DIFF_COLOR_COUNT] = { NO_COLOR, NO_COLOR, NO_COLOR, NO_COLOR, NO_COLOR };
 };
 
 const std::vector<Theme>& GetThemes();
 
 // 앞쪽의 현대적인 테마(IDE, macOS, Windows 11) 수. 메뉴에서 이 뒤에 구분선을 넣는다.
 const int MODERN_THEME_COUNT = 6;
+
+UINT32 GetSyntaxColor(const Theme& theme, SyntaxKind kind);

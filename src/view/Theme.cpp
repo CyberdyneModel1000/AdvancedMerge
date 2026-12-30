@@ -549,6 +549,8 @@ static Theme FinishTheme(Theme t)
     Fill(t.macro, t.text);
     Fill(t.lineNumber, t.muted);
     Fill(t.toolBack, t.background);
+    Fill(t.tabBack, t.hoverBack);
+    Fill(t.tabBack, t.background);
     Fill(t.statusBack, t.bar);
     Fill(t.statusText, t.muted);
     Fill(t.busyBack, t.statusBack);
@@ -556,6 +558,20 @@ static Theme FinishTheme(Theme t)
     Fill(t.checkedBack, t.lineColor[DIFF_COLOR_ADDED]);
     Fill(t.checkedEdge, t.accent);
     Fill(t.checkedText, t.text);
+    if (t.dark)
+    {
+        Fill(t.selection, 0x264F78);
+        Fill(t.selectBack, 0x04395E);
+        Fill(t.lineColor[DIFF_COLOR_MOVED], 0x2F2746);
+        Fill(t.wordColor[DIFF_COLOR_MOVED], 0x574590);
+    }
+    else
+    {
+        Fill(t.selection, 0xADD6FF);
+        Fill(t.selectBack, 0xCCE8FF);
+        Fill(t.lineColor[DIFF_COLOR_MOVED], 0xEFE9FA);
+        Fill(t.wordColor[DIFF_COLOR_MOVED], 0xCFBFF0);
+    }
     if (!t.flatButton)
     {
         Fill(t.buttonEdge, t.border);
@@ -575,4 +591,31 @@ const std::vector<Theme>& GetThemes()
         FinishTheme(MakeRounded()), FinishTheme(MakeClassic()), FinishTheme(MakeTeal())
     };
     return themes;
+}
+
+UINT32 GetSyntaxColor(const Theme& theme, SyntaxKind kind)
+{
+    switch (kind)
+    {
+    case SYNTAX_KEYWORD:
+        return theme.keyword;
+    case SYNTAX_CONTROL:
+        return theme.control;
+    case SYNTAX_TYPE:
+        return theme.type;
+    case SYNTAX_FUNCTION:
+        return theme.function;
+    case SYNTAX_PREPROCESSOR:
+        return theme.preprocessor;
+    case SYNTAX_MACRO:
+        return theme.macro;
+    case SYNTAX_STRING:
+        return theme.string;
+    case SYNTAX_COMMENT:
+        return theme.comment;
+    case SYNTAX_NUMBER:
+        return theme.number;
+    default:
+        return theme.text;
+    }
 }

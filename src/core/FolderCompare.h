@@ -52,7 +52,7 @@ public:
     ~CFolderCompare();
 
     // 비교를 시작한다. 진행 중이던 비교는 멈춘다.
-    void Start(const std::wstring& left, const std::wstring& right, bool skipBuildFiles, HWND window, UINT message);
+    void Start(const std::wstring& left, const std::wstring& right, bool skipBuildFiles, HWND window, UINT message, WPARAM id);
     void Stop();
 
     // 그동안 나온 결과를 반영한다. 목록 자체가 새로 만들어졌으면 true
@@ -80,6 +80,9 @@ private:
     bool m_skipBuildFiles = true;
     HWND m_window = nullptr;
     UINT m_message = 0;
+
+    // 메시지에 실어 보내는 번호. 창이 어느 비교의 결과인지 구분할 때 쓴다.
+    WPARAM m_id = 0;
 
     std::thread m_thread;
     std::atomic<bool> m_cancel = false;

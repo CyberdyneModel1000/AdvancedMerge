@@ -49,6 +49,19 @@ public:
     // 읽지 못하면 false 를 돌려주고 GetError 로 이유를 알 수 있다. 이때 기존 내용은 유지된다.
     bool Load(const std::wstring& path);
 
+    // 글자가 깨져 보일 때 인코딩을 직접 정해 다시 읽는다
+    bool LoadAs(TextEncoding encoding);
+
+    // 저장할 때 쓸 인코딩을 바꾼다
+    void SetEncoding(TextEncoding encoding);
+
+    // 파일이 아닌 내용(클립보드, Git 의 이전 판)을 넣는다. 이름은 화면 표시와 문법 판단에만 쓴다.
+    void SetMemory(const std::wstring& name, const std::string& bytes);
+    bool IsMemory() const;
+
+    // 다른 이름으로 저장할 때 새 위치를 정한다. 실제로 쓰는 것은 Save 이다.
+    void SetPath(const std::wstring& path);
+
     // 임시 파일에 다 쓴 뒤 바꿔치기한다. 도중에 실패해도 원본은 남는다.
     // SAVE_CANNOT_ENCODE 이면 badLine 에 문제가 된 줄 번호(0부터)를 넣는다.
     SaveResult Save(int& badLine);
@@ -83,4 +96,7 @@ private:
     std::wstring m_error;
     TextEncoding m_encoding = ENCODING_UTF8;
     FILETIME m_diskTime = {};
+    bool m_isMemory = false;
+    bool m_forced = false;
+    TextEncoding m_forcedEncoding = ENCODING_UTF8;
 };

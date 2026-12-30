@@ -27,7 +27,7 @@ void CFolderCompare::Stop()
     m_running = false;
 }
 
-void CFolderCompare::Start(const std::wstring& left, const std::wstring& right, bool skipBuildFiles, HWND window, UINT message)
+void CFolderCompare::Start(const std::wstring& left, const std::wstring& right, bool skipBuildFiles, HWND window, UINT message, WPARAM id)
 {
     Stop();
 
@@ -36,6 +36,7 @@ void CFolderCompare::Start(const std::wstring& left, const std::wstring& right, 
     m_skipBuildFiles = skipBuildFiles;
     m_window = window;
     m_message = message;
+    m_id = id;
     m_scanned.clear();
     m_results.clear();
     m_hasScanned = false;
@@ -260,7 +261,7 @@ void CFolderCompare::Run()
         m_scanned = entries;
         m_hasScanned = true;
     }
-    PostMessageW(m_window, m_message, 0, 0);
+    PostMessageW(m_window, m_message, m_id, 0);
 
     DWORD notified = GetTickCount();
     for (size_t i = 0; i < entries.size() && !m_cancel; ++i)
@@ -283,7 +284,7 @@ void CFolderCompare::Run()
             }
             results.clear();
             notified = GetTickCount();
-            PostMessageW(m_window, m_message, 0, 0);
+            PostMessageW(m_window, m_message, m_id, 0);
         }
     }
 
@@ -294,7 +295,7 @@ void CFolderCompare::Run()
         m_results.insert(m_results.end(), results.begin(), results.end());
     }
     m_running = false;
-    PostMessageW(m_window, m_message, 0, 0);
+    PostMessageW(m_window, m_message, m_id, 0);
 }
 
 bool CFolderCompare::Update()

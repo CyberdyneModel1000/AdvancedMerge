@@ -4,6 +4,7 @@
 #pragma once
 
 #include "Canvas.h"
+#include "Ui.h"
 #include "../app/Settings.h"
 #include "../core/Document.h"
 
@@ -24,6 +25,7 @@ class CCompareView
 public:
     CCompareView(CCanvas& canvas, CDocument& document, const Settings& settings);
 
+
     void SetRect(const D2D1_RECT_F& rect);
     void Draw();
 
@@ -41,6 +43,7 @@ public:
 
     void GoToNext();
     void GoToPrevious();
+    void GoToHunk(int hunk);
     int GetCurrentHunk() const;
     int GetCurrentLine(Side side) const;
     std::wstring GetCurrentText(Side side) const;
@@ -51,7 +54,36 @@ public:
     void ScrollSide(float amount);
     void MoveCurrentRow(int amount);
 
-    ViewAction OnMouseDown(float x, float y);
+    // 글자 커서. 편집 잠금 중에도 선택과 복사를 위해 움직인다.
+    Side GetFocusSide() const;
+    TextPos GetCaret() const;
+    void SetCaret(Side side, TextPos position, bool extend);
+    bool HasSelection() const;
+    void GetSelection(TextPos& begin, TextPos& end) const;
+    void SelectAll();
+
+    // 선택한 부분을 바꾸거나 커서 자리에 넣는다
+    void InsertText(const std::wstring& text, bool typing);
+    void DeleteText(bool forward, bool word);
+
+    // 커서를 움직이는 키면 처리하고 true
+    bool OnKey(WPARAM key, bool control, bool shift);
+    void SetFocused(bool focused);
+    void BlinkCaret();
+
+    // 커서의 화면 위치. 한글 입력 창을 띄울 자리를 정할 때 쓴다.
+    bool GetCaretRect(D2D1_RECT_F& rect) const;
+
+    // 선택한 글자가 걸친 행의 범위. 선택이 없으면 현재 행 하나
+    void GetSelectedRows(int& begin, int& end) const;
+
+    // 찾은 곳을 옅은 테두리로 표시한다. nullptr 이면 지운다.
+    void SetHits(const std::vector<FindHit>* hits);
+
+    // 수동 맞춤에서 먼저 고른 줄. line 이 -1 이면 없음
+    void SetPendingPin(Side side, int line);
+
+    ViewAction OnMouseDown(float x, float y, int clicks, bool shift);
     ViewAction OnMouseMove(float x, float y, bool pressed);
     void OnMouseUp();
     void OnMouseLeave();
@@ -75,6 +107,9 @@ private:
     {
         ComRef<IDWriteTextLayout> layout;
         std::vector<D2D1_RECT_F> words;
+
+        // 각 글자가 시작하는 가로 위치. 끝 위치까지 있어 글자 수보다 하나 많다.
+        std::vector<float> chars;
     };
 
     // 마우스 아래에 있는 복사 단추
@@ -112,6 +147,16 @@ private:
     void SelectRow(int row);
     void ScrollToMap(float y);
 
+    void KeepUnfolded();
+    void Unfold(int row);
+    float GetTextLeft(Side side) const;
+    float GetColumnX(Side side, int row, int column);
+    TextPos GetTextAt(Side side, int row, float x);
+    void ShowCaret();
+    void MoveCaretRow(int amount, bool extend);
+    void SelectWord();
+    void DrawSelection(Side side, int row, int line, const D2D1_RECT_F& text);
+
     void DrawMap();
     void DrawPane(Side side);
     void DrawItem(Side side, int item, const D2D1_RECT_F& pane, float top);
@@ -135,6 +180,9 @@ private:
     // 사용자가 펼친 행
     std::vector<bool> m_unfolded;
 
+    // 같은 내용을 왼쪽 줄 번호로 적어 둔 것. 다시 비교해 행이 바뀌었을 때 되살리는 데 쓴다.
+    std::vector<bool> m_unfoldedLines;
+
     // m_before[side][i] 는 i 번째 항목보다 앞에 놓인 그 쪽 줄의 수
     std::vector<int> m_before[SIDE_COUNT];
 
@@ -152,6 +200,21 @@ private:
     float m_sideScroll = 0.0f;
     int m_currentRow = 0;
     int m_currentHunk = -1;
+
+    Side m_focus = SIDE_LEFT;
+    TextPos m_caret;
+
+    // 선택의 다른 쪽 끝. 커서와 같으면 선택이 없는 것이다.
+    TextPos m_anchor;
+
+    // 위아래로 움직일 때 지키려는 가로 위치. 짧은 줄을 지나도 원래 열로 돌아온다.
+    float m_wantedX = -1.0f;
+    bool m_focused = true;
+    bool m_caretVisible = true;
+    bool m_dragText = false;
+    const std::vector<FindHit>* m_hits = nullptr;
+    Side m_pinSide = SIDE_LEFT;
+    int m_pinLine = -1;
 
     std::vector<CopyButton> m_buttons;
     CopyButton m_hover;

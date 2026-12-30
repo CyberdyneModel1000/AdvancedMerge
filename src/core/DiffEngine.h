@@ -46,6 +46,16 @@ struct DiffRow
 
     // 각 파일에서의 줄 번호(0부터). 그쪽에 줄이 없으면 -1
     int line[SIDE_COUNT] = { -1, -1 };
+
+    // 추가나 삭제된 줄이 사실은 다른 곳으로 옮겨진 것이면 반대쪽 파일에서의 줄 번호. 아니면 -1
+    int moved = -1;
+};
+
+// 사용자가 "이 줄과 저 줄을 맞춰라" 하고 직접 정한 짝
+struct LinePin
+{
+    int left = 0;
+    int right = 0;
 };
 
 struct DiffOptions
@@ -53,6 +63,14 @@ struct DiffOptions
     bool ignoreSpace = false;
     bool ignoreCase = false;
     bool ignoreComment = false;
+
+    // 비교하기 전에 지울 글자의 정규식. 날짜나 버전 번호처럼 매번 바뀌는 글자를 무시할 때 쓴다.
+    std::vector<std::wstring> ignorePatterns;
+
+    // 다른 곳으로 옮겨진 줄을 찾을지
+    bool findMoves = true;
+
+    std::vector<LinePin> pins;
 };
 
 // 한 줄 안에서 달라진 글자의 범위
@@ -66,6 +84,12 @@ class CDiffEngine
 {
 public:
     std::vector<DiffRow> Compare(const std::vector<std::wstring>& left, const std::vector<std::wstring>& right, const DiffOptions& options);
+
+    // 짝이 된 두 줄이 같은지, 무시할 차이인지, 다른지 정한다. 한 줄만 고쳤을 때 전체를 다시 비교하지 않으려고 쓴다.
+    static RowKind GetPairKind(const std::wstring& left, const std::wstring& right, const DiffOptions& options);
+
+    // 정규식으로 쓸 수 있는 글인지 확인한다
+    static bool IsValidPattern(const std::wstring& pattern);
 
     // 짝이 된 두 줄에서 단어 단위로 달라진 곳을 찾는다
     static void CompareWords(const std::wstring& left, const std::wstring& right, std::vector<TextRange>& leftRanges, std::vector<TextRange>& rightRanges);
@@ -90,6 +114,7 @@ private:
     static void MakeWords(const std::wstring& key, std::vector<uint32_t>& words);
     static int GetSimilarity(const Line& a, const Line& b);
 
+    void FindMoves(std::vector<DiffRow>& rows) const;
     void Split(int leftBegin, int leftEnd, int rightBegin, int rightEnd, int depth);
     std::vector<Pair> FindAnchors(int leftBegin, int leftEnd, int rightBegin, int rightEnd) const;
     void AlignBlock(int leftBegin, int leftEnd, int rightBegin, int rightEnd);

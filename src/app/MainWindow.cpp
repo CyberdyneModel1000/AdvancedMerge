@@ -1,4 +1,4 @@
-// 주 창의 구현
+// 창 틀의 구현
 
 #include "MainWindow.h"
 
@@ -6,69 +6,44 @@
 #include "../../res/resource.h"
 
 #include <commctrl.h>
-#include <commdlg.h>
 #include <dwmapi.h>
+#include <imm.h>
 #include <shellapi.h>
-#include <shobjidl.h>
 #include <windowsx.h>
 
 #include <algorithm>
+#include <cmath>
 
 static const wchar_t CLASS_NAME[] = L"AdvancedMergeMain";
 static const wchar_t APP_NAME[] = L"AdvancedMerge";
 
-static const float TOOL_ROW_HEIGHT = 38.0f;
-static const float PATH_HEIGHT = 40.0f;
-static const float STATUS_HEIGHT = 28.0f;
-
-// 창으로 돌아온 뒤 외부 변경을 확인하라는 메시지와, 폴더 비교 결과가 더 나왔다는 메시지.
-// WM_APP + 1 은 설정 창이 쓴다.
-static const UINT WM_CHECK_DISK = WM_APP + 2;
-static const UINT WM_FOLDER_RESULT = WM_APP + 3;
-
+static const float MENU_HEIGHT = 32.0f;
+static const float TOOL_HEIGHT = 34.0f;
+static const float TAB_HEIGHT = 28.0f;
+static const float PATH_HEIGHT = 32.0f;
+static const float DOC_HEIGHT = 24.0f;
+static const float STATUS_HEIGHT = 24.0f;
+static const float PANEL_TITLE = 26.0f;
+static const float PANEL_TABS = 25.0f;
+static const float SPLIT = 5.0f;
+static const float TREE_ROW = 22.0f;
 static const int ZOOM_STEP = 10;
 
-enum CommandId
-{
-    CMD_NONE = 0,
-    CMD_VIEW_ALL = 1000,
-    CMD_VIEW_DIFF,
-    CMD_VIEW_CONTEXT,
-    CMD_PREVIOUS,
-    CMD_NEXT,
-    CMD_COPY_LEFT,
-    CMD_COPY_RIGHT,
-    CMD_UNDO,
-    CMD_REDO,
-    CMD_STYLE_NORMAL,
-    CMD_STYLE_RIBBON,
-    CMD_RULE,
-    CMD_THEME,
-    CMD_SETTINGS,
-    CMD_SAVE,
-    CMD_BROWSE_LEFT,
-    CMD_BROWSE_RIGHT,
-    CMD_SWAP,
-    CMD_RELOAD,
-    CMD_COPY_TEXT,
-    CMD_IGNORE_SPACE,
-    CMD_IGNORE_CASE,
-    CMD_IGNORE_COMMENT,
-    CMD_SKIP_BUILD,
-    CMD_ZOOM_IN,
-    CMD_ZOOM_OUT,
-    CMD_ZOOM_RESET,
-    CMD_TO_FOLDER,
-    CMD_NEXT_FILE,
-    CMD_PREVIOUS_FILE,
-    CMD_FILTER_ALL,
-    CMD_FILTER_DIFFERENT,
-    CMD_FILTER_ONE_SIDE,
-    CMD_OPEN_FILE,
-    CMD_OPEN_FOLDER,
+// 이보다 좁으면 도구 모음의 글자를 빼고 아이콘만 남긴다
+static const float COMPACT_WIDTH = 1080.0f;
 
-    // 테마 메뉴는 테마 수만큼 번호를 이어서 쓴다
-    CMD_THEME_FIRST = 2000
+// WM_APP + 1 은 설정 창, WM_APP + 3 은 화면의 뒤쪽 스레드가 쓴다
+static const UINT WM_CHECK_DISK = WM_APP + 2;
+static const UINT WM_OPEN_REQUEST = WM_APP + 4;
+
+enum TimerId
+{
+    TIMER_BLINK = 1,
+
+    // 입력이 잠깐 멈췄는지 확인한다
+    TIMER_IDLE,
+    TIMER_MESSAGE,
+    TIMER_TIP
 };
 
 static COLORREF ToColorRef(UINT32 color)
@@ -76,15 +51,9 @@ static COLORREF ToColorRef(UINT32 color)
     return RGB((color >> 16) & 0xFF, (color >> 8) & 0xFF, color & 0xFF);
 }
 
-static std::wstring GetFileName(const std::wstring& path)
+static bool IsInside(const D2D1_RECT_F& rect, float x, float y)
 {
-    size_t slash = path.find_last_of(L"\\/");
-
-    if (slash == std::wstring::npos)
-    {
-        return path;
-    }
-    return path.substr(slash + 1);
+    return x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom;
 }
 
 // 탐색기에서 "경로로 복사" 한 글자에는 따옴표가 붙어 있다. 공백과 함께 떼어낸다.
@@ -100,10 +69,16 @@ static std::wstring CleanPath(const std::wstring& text)
     return text.substr(begin, end - begin + 1);
 }
 
-static bool IsFolder(const std::wstring& path)
+static std::wstring GetFullPath(const std::wstring& path)
 {
-    DWORD attributes = GetFileAttributesW(path.c_str());
-    return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    std::wstring full(32768, L'\0');
+
+    if (path.empty())
+    {
+        return path;
+    }
+    full.resize(GetFullPathNameW(path.c_str(), static_cast<DWORD>(full.size()), &full[0], nullptr));
+    return full;
 }
 
 // 펼침 메뉴를 테마에 맞춰 어둡게 하거나 밝게 한다.
@@ -136,10 +111,75 @@ static void SetDarkMenus(bool dark)
     }
 }
 
-CMainWindow::CMainWindow() : m_view(m_canvas, m_document, m_settings), m_folderView(m_canvas, m_settings)
+CMainWindow::CMainWindow() : m_ui(m_canvas, m_settings)
 {
     LoadSettings(m_settings);
-    m_document.SetOptions(m_settings.options);
+    m_diffGrid.columns = { { L"종류", 90.0f, false }, { L"왼쪽 줄", 70.0f, false }, { L"오른쪽 줄", 78.0f, false }, { L"내용", 0.0f, true } };
+    m_findGrid.columns = { { L"위치", 130.0f, false }, { L"내용", 0.0f, true } };
+    m_recentGrid.columns = { { L"", 0.0f, false } };
+}
+
+const wchar_t* CMainWindow::GetClassName()
+{
+    return CLASS_NAME;
+}
+
+HWND CMainWindow::GetWindow()
+{
+    return m_window;
+}
+
+CCanvas& CMainWindow::GetCanvas()
+{
+    return m_canvas;
+}
+
+CUi& CMainWindow::GetUi()
+{
+    return m_ui;
+}
+
+Settings& CMainWindow::GetSettings()
+{
+    return m_settings;
+}
+
+void CMainWindow::Redraw()
+{
+    InvalidateRect(m_window, nullptr, FALSE);
+}
+
+void CMainWindow::SetMessage(const std::wstring& text)
+{
+    m_message = text;
+    SetTimer(m_window, TIMER_MESSAGE, 6000, nullptr);
+    Redraw();
+}
+
+void CMainWindow::ShowError(const std::wstring& text)
+{
+    MessageBoxW(m_window, text.c_str(), APP_NAME, MB_ICONWARNING);
+}
+
+int CMainWindow::ShowMenu(HMENU menu)
+{
+    POINT point = {};
+
+    GetCursorPos(&point);
+    int command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y, 0, m_window, nullptr);
+    DestroyMenu(menu);
+    return command;
+}
+
+int CMainWindow::ShowMenuBelow(HMENU menu, const D2D1_RECT_F& rect)
+{
+    float scale = m_canvas.GetScale();
+    POINT point = { static_cast<LONG>(rect.left * scale), static_cast<LONG>((rect.bottom + 1.0f) * scale) };
+
+    ClientToScreen(m_window, &point);
+    int command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTALIGN, point.x, point.y, 0, m_window, nullptr);
+    DestroyMenu(menu);
+    return command;
 }
 
 bool CMainWindow::Create(int show)
@@ -160,8 +200,8 @@ bool CMainWindow::Create(int show)
         return false;
     }
 
-    // WS_CLIPCHILDREN 이 없으면 경로 입력 칸 위에 배경이 덧그려져 깜빡인다
-    HWND window = CreateWindowExW(WS_EX_ACCEPTFILES, CLASS_NAME, APP_NAME, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, 1280, 800, nullptr, nullptr, instance, this);
+    // WS_CLIPCHILDREN 이 없으면 입력 칸 위에 배경이 덧그려져 깜빡인다
+    HWND window = CreateWindowExW(WS_EX_ACCEPTFILES, CLASS_NAME, APP_NAME, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, 1360, 860, nullptr, nullptr, instance, this);
     if (window == nullptr)
     {
         return false;
@@ -174,15 +214,28 @@ bool CMainWindow::Create(int show)
     {
         RECT work = {};
         SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
-        width = std::min(static_cast<int>(1280 * m_canvas.GetScale()), static_cast<int>(work.right - work.left));
-        height = std::min(static_cast<int>(800 * m_canvas.GetScale()), static_cast<int>(work.bottom - work.top));
+        width = std::min(static_cast<int>(1360 * m_canvas.GetScale()), static_cast<int>(work.right - work.left));
+        height = std::min(static_cast<int>(860 * m_canvas.GetScale()), static_cast<int>(work.bottom - work.top));
     }
     SetWindowPos(window, nullptr, 0, 0, width, height, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
 
     ACCEL keys[] =
     {
+        { FVIRTKEY | FCONTROL, 'O', CMD_OPEN_FILES },
+        { FVIRTKEY | FCONTROL | FSHIFT, 'O', CMD_OPEN_FOLDERS },
         { FVIRTKEY | FCONTROL, 'S', CMD_SAVE },
-        { FVIRTKEY | FCONTROL, 'W', CMD_SWAP },
+        { FVIRTKEY | FCONTROL | FSHIFT, 'S', CMD_SAVE_ALL },
+        { FVIRTKEY | FCONTROL, 'W', CMD_CLOSE_TAB },
+        { FVIRTKEY | FCONTROL, VK_F4, CMD_CLOSE_TAB },
+        { FVIRTKEY | FCONTROL, VK_TAB, CMD_NEXT_TAB },
+        { FVIRTKEY | FCONTROL | FSHIFT, VK_TAB, CMD_PREVIOUS_TAB },
+        { FVIRTKEY | FCONTROL, 'F', CMD_FIND },
+        { FVIRTKEY | FCONTROL, 'H', CMD_REPLACE },
+        { FVIRTKEY | FCONTROL, 'G', CMD_GOTO_LINE },
+        { FVIRTKEY, VK_F3, CMD_FIND_NEXT },
+        { FVIRTKEY | FSHIFT, VK_F3, CMD_FIND_PREVIOUS },
+        { FVIRTKEY | FCONTROL, 'L', CMD_LOCK },
+        { FVIRTKEY | FCONTROL, 'M', CMD_PIN_LINE },
         { FVIRTKEY | FCONTROL, '1', CMD_VIEW_ALL },
         { FVIRTKEY | FCONTROL, '2', CMD_VIEW_DIFF },
         { FVIRTKEY | FCONTROL, '3', CMD_VIEW_CONTEXT },
@@ -191,12 +244,11 @@ bool CMainWindow::Create(int show)
         { FVIRTKEY | FCONTROL, VK_OEM_MINUS, CMD_ZOOM_OUT },
         { FVIRTKEY | FCONTROL, VK_SUBTRACT, CMD_ZOOM_OUT },
         { FVIRTKEY | FCONTROL, '0', CMD_ZOOM_RESET },
-        { FVIRTKEY | FCONTROL, VK_NUMPAD0, CMD_ZOOM_RESET },
-        { FVIRTKEY | FCONTROL, VK_F7, CMD_PREVIOUS_FILE },
-        { FVIRTKEY | FCONTROL, VK_F8, CMD_NEXT_FILE },
         { FVIRTKEY, VK_F5, CMD_RELOAD },
         { FVIRTKEY, VK_F7, CMD_PREVIOUS },
         { FVIRTKEY, VK_F8, CMD_NEXT },
+        { FVIRTKEY | FCONTROL, VK_F7, CMD_PREVIOUS_FILE },
+        { FVIRTKEY | FCONTROL, VK_F8, CMD_NEXT_FILE },
         { FVIRTKEY | FALT, VK_LEFT, CMD_COPY_LEFT },
         { FVIRTKEY | FALT, VK_RIGHT, CMD_COPY_RIGHT }
     };
@@ -207,6 +259,7 @@ bool CMainWindow::Create(int show)
         show = SW_SHOWMAXIMIZED;
     }
     ShowWindow(window, show);
+    SetFocus(window);
     return true;
 }
 
@@ -243,21 +296,14 @@ LRESULT CALLBACK CMainWindow::WindowProc(HWND window, UINT message, WPARAM wp, L
     return self->OnMessage(message, wp, lp);
 }
 
-// 경로 칸에서 Enter 를 누르면 그 파일을 연다. 표준 입력 칸은 Enter 를 알려 주지 않아 직접 받는다.
+// 입력 칸의 Enter 와 Esc 를 받는다. 표준 입력 칸은 이 키들을 알려 주지 않는다.
 LRESULT CALLBACK CMainWindow::EditProc(HWND window, UINT message, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR data)
 {
     CMainWindow* self = reinterpret_cast<CMainWindow*>(data);
-    Side side = static_cast<Side>(id);
 
     if (message == WM_KEYDOWN && wp == VK_RETURN)
     {
-        std::wstring text(GetWindowTextLengthW(window) + 1, L'\0');
-        GetWindowTextW(window, &text[0], static_cast<int>(text.size()));
-        text.resize(wcslen(text.c_str()));
-        if (self->OpenSide(side, CleanPath(text)))
-        {
-            SetFocus(self->m_window);
-        }
+        self->OnEditReturn(static_cast<EditId>(id));
         return 0;
     }
     if (message == WM_KEYDOWN && wp == VK_ESCAPE)
@@ -266,9 +312,14 @@ LRESULT CALLBACK CMainWindow::EditProc(HWND window, UINT message, WPARAM wp, LPA
         SetFocus(self->m_window);
         return 0;
     }
+    if (message == WM_KEYDOWN && wp == 'A' && GetKeyState(VK_CONTROL) < 0)
+    {
+        SendMessageW(window, EM_SETSEL, 0, -1);
+        return 0;
+    }
 
-    // Enter 와 Esc 의 글자 입력까지 막아야 경고음이 나지 않는다
-    if (message == WM_CHAR && (wp == VK_RETURN || wp == VK_ESCAPE))
+    // Enter 와 Esc, Ctrl+A 의 글자 입력까지 막아야 경고음이 나지 않는다
+    if (message == WM_CHAR && (wp == VK_RETURN || wp == VK_ESCAPE || wp == 1))
     {
         return 0;
     }
@@ -279,6 +330,7 @@ LRESULT CMainWindow::OnMessage(UINT message, WPARAM wp, LPARAM lp)
 {
     float x = GET_X_LPARAM(lp) / m_canvas.GetScale();
     float y = GET_Y_LPARAM(lp) / m_canvas.GetScale();
+    CPage* page = GetPage();
 
     switch (message)
     {
@@ -289,7 +341,7 @@ LRESULT CMainWindow::OnMessage(UINT message, WPARAM wp, LPARAM lp)
     case WM_SIZE:
         m_canvas.Resize();
         Layout();
-        InvalidateRect(m_window, nullptr, FALSE);
+        Redraw();
         return 0;
 
     case WM_DPICHANGED:
@@ -297,14 +349,13 @@ LRESULT CMainWindow::OnMessage(UINT message, WPARAM wp, LPARAM lp)
         const RECT* rect = reinterpret_cast<const RECT*>(lp);
         SetWindowPos(m_window, nullptr, rect->left, rect->top, rect->right - rect->left, rect->bottom - rect->top, SWP_NOZORDER | SWP_NOACTIVATE);
         m_canvas.Resize();
-        m_view.ClearCache();
         ApplyTheme();
         return 0;
     }
 
     case WM_GETMINMAXINFO:
-        reinterpret_cast<MINMAXINFO*>(lp)->ptMinTrackSize.x = static_cast<LONG>(640 * m_canvas.GetScale());
-        reinterpret_cast<MINMAXINFO*>(lp)->ptMinTrackSize.y = static_cast<LONG>(400 * m_canvas.GetScale());
+        reinterpret_cast<MINMAXINFO*>(lp)->ptMinTrackSize.x = static_cast<LONG>(760 * m_canvas.GetScale());
+        reinterpret_cast<MINMAXINFO*>(lp)->ptMinTrackSize.y = static_cast<LONG>(480 * m_canvas.GetScale());
         return 0;
 
     case WM_ERASEBKGND:
@@ -320,10 +371,13 @@ LRESULT CMainWindow::OnMessage(UINT message, WPARAM wp, LPARAM lp)
         return reinterpret_cast<LRESULT>(m_editBrush);
 
     case WM_COMMAND:
-        // 입력 칸의 알림은 lp 에 창 핸들이 들어 있으므로 명령과 구분한다
         if (lp == 0)
         {
-            OnCommand(LOWORD(wp));
+            OnCommand(LOWORD(wp), 0);
+        }
+        else if (HIWORD(wp) == EN_CHANGE && reinterpret_cast<HWND>(lp) == m_edits[EDIT_FIND])
+        {
+            UpdateFind();
         }
         return 0;
 
@@ -331,113 +385,178 @@ LRESULT CMainWindow::OnMessage(UINT message, WPARAM wp, LPARAM lp)
         OnKeyDown(wp);
         return 0;
 
-    case WM_LBUTTONDOWN:
-        SetFocus(m_window);
-        OnMouseDown(x, y);
-        return 0;
-
-    case WM_LBUTTONDBLCLK:
-        if (m_screen == SCREEN_FOLDER && m_folderView.IsOnRow(x, y))
+    case WM_SYSKEYDOWN:
+        if (OnMenuKey(wp))
         {
-            OpenSelectedEntry();
             return 0;
         }
+        break;
 
-        // 화살표 단추를 빠르게 두 번 누르는 것은 두 번 복사하려는 것이다
-        OnMouseDown(x, y);
+    case WM_SYSCHAR:
+        // Alt 와 함께 누른 메뉴 글자의 경고음을 막는다. Alt+Space 는 창 메뉴라 남겨 둔다.
+        if (wp != VK_SPACE)
+        {
+            return 0;
+        }
+        break;
+
+    case WM_CHAR:
+        // Ctrl 과 함께 누른 글자는 단축키이지 입력이 아니다
+        if (page != nullptr && GetKeyState(VK_CONTROL) >= 0)
+        {
+            page->OnChar(static_cast<wchar_t>(wp));
+            SetTimer(m_window, TIMER_IDLE, 150, nullptr);
+            UpdateTitle();
+        }
         return 0;
 
+    case WM_IME_STARTCOMPOSITION:
+    {
+        // 한글을 조합하는 동안 보이는 글자를 커서 자리에 맞춘다
+        D2D1_RECT_F caret = {};
+        HIMC context = ImmGetContext(m_window);
+        if (page != nullptr && context != nullptr && page->GetCaretRect(caret))
+        {
+            float scale = m_canvas.GetScale();
+            COMPOSITIONFORM form = {};
+            LOGFONTW font = {};
+
+            form.dwStyle = CFS_POINT;
+            form.ptCurrentPos.x = static_cast<LONG>(caret.left * scale);
+            form.ptCurrentPos.y = static_cast<LONG>((caret.top + 1.0f) * scale);
+            font.lfHeight = -static_cast<LONG>(m_settings.GetFontSize() * scale);
+            font.lfCharSet = HANGUL_CHARSET;
+            wcscpy(font.lfFaceName, L"맑은 고딕");
+            ImmSetCompositionWindow(context, &form);
+            ImmSetCompositionFontW(context, &font);
+        }
+        if (context != nullptr)
+        {
+            ImmReleaseContext(m_window, context);
+        }
+        break;
+    }
+
+    case WM_SETFOCUS:
+    case WM_KILLFOCUS:
+        if (page != nullptr)
+        {
+            page->OnFocus(message == WM_SETFOCUS);
+        }
+        Redraw();
+        return 0;
+
+    case WM_TIMER:
+        if (wp == TIMER_BLINK && page != nullptr && GetFocus() == m_window && page->OnBlink())
+        {
+            Redraw();
+        }
+        if (wp == TIMER_IDLE)
+        {
+            KillTimer(m_window, TIMER_IDLE);
+            if (page != nullptr)
+            {
+                page->OnIdle();
+            }
+        }
+        if (wp == TIMER_MESSAGE)
+        {
+            KillTimer(m_window, TIMER_MESSAGE);
+            m_message.clear();
+            Redraw();
+        }
+        if (wp == TIMER_TIP)
+        {
+            KillTimer(m_window, TIMER_TIP);
+            m_showTip = true;
+            Redraw();
+        }
+        return 0;
+
+    case WM_LBUTTONDOWN:
+    case WM_LBUTTONDBLCLK:
+    {
+        int clicks = 1;
+        if (message == WM_LBUTTONDBLCLK)
+        {
+            clicks = 2;
+        }
+        OnMouseDown(x, y, clicks, (wp & MK_SHIFT) != 0);
+        return 0;
+    }
+
+    case WM_MBUTTONDOWN:
+    {
+        // 탭을 휠 단추로 누르면 닫는다
+        const UiHit* hit = m_ui.Find(x, y);
+        if (hit != nullptr && (hit->command == CMD_TAB || hit->command == CMD_TAB_CLOSE))
+        {
+            ClosePage(hit->value);
+        }
+        return 0;
+    }
+
     case WM_LBUTTONUP:
-        m_view.OnMouseUp();
-        m_folderView.OnMouseUp();
-        ReleaseCapture();
+        OnMouseUp();
         return 0;
 
     case WM_RBUTTONUP:
-        OnContextMenu(x, y);
+        SetFocus(m_window);
+        if (page != nullptr && IsInside(m_pageRect, x, y))
+        {
+            page->OnContextMenu(x, y);
+            Refresh();
+        }
         return 0;
 
     case WM_MOUSEMOVE:
-    {
-        int hover = CMD_NONE;
-
-        if (!m_tracking)
-        {
-            TRACKMOUSEEVENT track = { sizeof(track), TME_LEAVE, m_window, 0 };
-            TrackMouseEvent(&track);
-            m_tracking = true;
-        }
-        for (const ToolButton& button : m_buttons)
-        {
-            if (button.enabled && x >= button.rect.left && x < button.rect.right && y >= button.rect.top && y < button.rect.bottom)
-            {
-                hover = button.command;
-            }
-        }
-        if (hover != m_hoverCommand)
-        {
-            m_hoverCommand = hover;
-            InvalidateRect(m_window, nullptr, FALSE);
-        }
-        if (m_screen == SCREEN_FOLDER)
-        {
-            if (m_folderView.OnMouseMove(x, y, (wp & MK_LBUTTON) != 0))
-            {
-                InvalidateRect(m_window, nullptr, FALSE);
-            }
-            return 0;
-        }
-        if (m_view.OnMouseMove(x, y, (wp & MK_LBUTTON) != 0) != VIEW_ACTION_NONE)
-        {
-            InvalidateRect(m_window, nullptr, FALSE);
-        }
+        OnMouseMove(x, y, (wp & MK_LBUTTON) != 0);
         return 0;
-    }
 
     case WM_MOUSELEAVE:
         m_tracking = false;
-        m_hoverCommand = CMD_NONE;
-        m_view.OnMouseLeave();
-        InvalidateRect(m_window, nullptr, FALSE);
+        m_showTip = false;
+        m_ui.ClearMouse();
+        if (page != nullptr)
+        {
+            page->OnMouseMove(-1.0f, -1.0f, false);
+        }
+        Redraw();
         return 0;
+
+    case WM_SETCURSOR:
+        if (LOWORD(lp) == HTCLIENT && reinterpret_cast<HWND>(wp) == m_window)
+        {
+            LPCWSTR cursor = IDC_ARROW;
+            if (m_drag == DRAG_SIDE_SPLIT || (m_settings.showSide && std::abs(m_mouseX - m_sideRect.right - SPLIT / 2.0f) < SPLIT && IsInside(D2D1::RectF(0.0f, m_sideRect.top, 5000.0f, m_sideRect.bottom), m_mouseX, m_mouseY)))
+            {
+                cursor = IDC_SIZEWE;
+            }
+            else if (m_drag == DRAG_BOTTOM_SPLIT || (m_settings.showBottom && std::abs(m_mouseY - m_bottomRect.top + SPLIT / 2.0f) < SPLIT))
+            {
+                cursor = IDC_SIZENS;
+            }
+            SetCursor(LoadCursorW(nullptr, cursor));
+            return TRUE;
+        }
+        break;
 
     case WM_MOUSEWHEEL:
+    case WM_MOUSEHWHEEL:
     {
+        POINT point = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
         float notches = GET_WHEEL_DELTA_WPARAM(wp) / static_cast<float>(WHEEL_DELTA);
-        if (GET_KEYSTATE_WPARAM(wp) & MK_CONTROL)
+        bool sideways = (GET_KEYSTATE_WPARAM(wp) & MK_SHIFT) != 0;
+        if (message == WM_MOUSEHWHEEL)
         {
-            if (notches > 0.0f)
-            {
-                OnCommand(CMD_ZOOM_IN);
-            }
-            else
-            {
-                OnCommand(CMD_ZOOM_OUT);
-            }
-            return 0;
+            // 가로 휠은 오른쪽이 양수라 세로 휠과 방향이 반대이다
+            sideways = true;
+            notches = -notches;
         }
-        if (m_screen == SCREEN_FOLDER)
-        {
-            m_folderView.ScrollBy(-notches * 3.0f);
-            InvalidateRect(m_window, nullptr, FALSE);
-            return 0;
-        }
-        if (GET_KEYSTATE_WPARAM(wp) & MK_SHIFT)
-        {
-            m_view.ScrollSide(-notches * 60.0f);
-        }
-        else
-        {
-            m_view.ScrollBy(-notches * 3.0f);
-        }
-        InvalidateRect(m_window, nullptr, FALSE);
+        ScreenToClient(m_window, &point);
+        OnWheel(point.x / m_canvas.GetScale(), point.y / m_canvas.GetScale(), notches, sideways, (GET_KEYSTATE_WPARAM(wp) & MK_CONTROL) != 0);
         return 0;
     }
-
-    case WM_MOUSEHWHEEL:
-        m_view.ScrollSide(GET_WHEEL_DELTA_WPARAM(wp) / static_cast<float>(WHEEL_DELTA) * 60.0f);
-        InvalidateRect(m_window, nullptr, FALSE);
-        return 0;
 
     case WM_DROPFILES:
         OnDropFiles(reinterpret_cast<HDROP>(wp));
@@ -448,47 +567,65 @@ LRESULT CMainWindow::OnMessage(UINT message, WPARAM wp, LPARAM lp)
         return 0;
 
     case WM_ACTIVATE:
-        // 활성화 처리 중에 메시지 상자를 띄우면 창 순서가 꼬이므로 잠시 뒤로 미룬다
+        // 활성화 처리 중에 질문 창을 띄우면 창 순서가 꼬이므로 잠시 뒤로 미룬다
         if (LOWORD(wp) != WA_INACTIVE)
         {
             PostMessageW(m_window, WM_CHECK_DISK, 0, 0);
         }
-        return 0;
+        break;
 
     case WM_CHECK_DISK:
-        CheckDiskChange();
+        if (page != nullptr && IsWindowEnabled(m_window))
+        {
+            page->OnActivate();
+        }
         return 0;
 
-    case WM_FOLDER_RESULT:
-        m_folderCompare.Update();
-        m_folderView.SetEntries(m_folderCompare.GetEntries());
-        if (m_screen == SCREEN_FOLDER)
+    case WM_PAGE_RESULT:
+        for (const std::unique_ptr<CPage>& item : m_pages)
         {
-            Layout();
-            InvalidateRect(m_window, nullptr, FALSE);
+            if (item->id == static_cast<int>(wp))
+            {
+                item->OnResult();
+            }
         }
+        return 0;
+
+    case WM_COPYDATA:
+    {
+        // 다른 실행에서 넘긴 경로. 널 글자로 나뉘어 있다. 보낸 쪽을 붙잡지 않도록 여는 일은 뒤로 미룬다.
+        const COPYDATASTRUCT* data = reinterpret_cast<const COPYDATASTRUCT*>(lp);
+        std::wstring text(static_cast<const wchar_t*>(data->lpData), data->cbData / sizeof(wchar_t));
+        size_t split = text.find(L'\0');
+        if (split == std::wstring::npos)
+        {
+            return FALSE;
+        }
+        m_request = OpenRequest();
+        m_request.left = text.substr(0, split);
+        m_request.right = text.substr(split + 1);
+        m_request.right.resize(wcslen(m_request.right.c_str()));
+        PostMessageW(m_window, WM_OPEN_REQUEST, 0, 0);
+        return TRUE;
+    }
+
+    case WM_OPEN_REQUEST:
+        if (IsIconic(m_window))
+        {
+            ShowWindow(m_window, SW_RESTORE);
+        }
+        SetForegroundWindow(m_window);
+        Open(m_request);
         return 0;
 
     case WM_CLOSE:
-        if (ConfirmDiscard())
-        {
-            WINDOWPLACEMENT place = { sizeof(place), 0, 0, {}, {}, {} };
-            GetWindowPlacement(m_window, &place);
-            m_settings.maximized = place.showCmd == SW_SHOWMAXIMIZED;
-            m_settings.windowWidth = place.rcNormalPosition.right - place.rcNormalPosition.left;
-            m_settings.windowHeight = place.rcNormalPosition.bottom - place.rcNormalPosition.top;
-            SaveSettings(m_settings);
-            DestroyWindow(m_window);
-        }
+        OnClose();
         return 0;
 
     case WM_DESTROY:
-        m_folderCompare.Stop();
         DeleteObject(m_editFont);
         DeleteObject(m_editBrush);
-
-        // 버전 관리 도구가 결과를 알 수 있도록 같으면 0, 다르면 1을 돌려준다
-        PostQuitMessage(static_cast<int>(m_document.GetDiffCount() > 0));
+        PostQuitMessage(m_exitCode);
         return 0;
     }
     return DefWindowProcW(m_window, message, wp, lp);
@@ -496,19 +633,21 @@ LRESULT CMainWindow::OnMessage(UINT message, WPARAM wp, LPARAM lp)
 
 void CMainWindow::OnCreate()
 {
+    static const wchar_t* const hints[EDIT_COUNT] = { L"왼쪽 파일이나 폴더", L"오른쪽 파일이나 폴더", L"찾기 (Ctrl+F)", L"바꿀 글자" };
+
     if (!m_canvas.Create(m_window))
     {
         MessageBoxW(m_window, L"화면을 준비하지 못했습니다. 그래픽 드라이버를 확인해 주십시오.", APP_NAME, MB_ICONERROR);
         return;
     }
-
-    for (int side = SIDE_LEFT; side < SIDE_COUNT; ++side)
+    for (int i = 0; i < EDIT_COUNT; ++i)
     {
-        m_edits[side] = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL, 0, 0, 0, 0, m_window, nullptr, nullptr, nullptr);
-        SetWindowSubclass(m_edits[side], EditProc, side, reinterpret_cast<DWORD_PTR>(this));
-        SendMessageW(m_edits[side], EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"경로를 입력하거나 파일을 끌어 놓으십시오"));
-        SendMessageW(m_edits[side], EM_LIMITTEXT, 32767, 0);
+        m_edits[i] = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | ES_AUTOHSCROLL, 0, 0, 0, 0, m_window, nullptr, nullptr, nullptr);
+        SetWindowSubclass(m_edits[i], EditProc, i, reinterpret_cast<DWORD_PTR>(this));
+        SendMessageW(m_edits[i], EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(hints[i]));
+        SendMessageW(m_edits[i], EM_LIMITTEXT, 32767, 0);
     }
+    SetTimer(m_window, TIMER_BLINK, 530, nullptr);
     ApplyTheme();
 }
 
@@ -522,6 +661,7 @@ void CMainWindow::ApplyTheme()
     {
         dark = TRUE;
     }
+
     // 20 은 어두운 제목 줄, 35 와 36 은 제목 줄의 바탕색과 글자색이다.
     // 35 와 36 은 Windows 11 부터 있고, 그 전 버전에서는 실패할 뿐 문제가 없다.
     COLORREF caption = ToColorRef(theme.toolBack);
@@ -532,7 +672,7 @@ void CMainWindow::ApplyTheme()
     SetDarkMenus(theme.dark);
 
     HFONT oldFont = m_editFont;
-    m_editFont = CreateFontW(-static_cast<int>(13.0f * m_canvas.GetScale()), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"맑은 고딕");
+    m_editFont = CreateFontW(-static_cast<int>(12.5f * m_canvas.GetScale()), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"맑은 고딕");
     for (HWND edit : m_edits)
     {
         SendMessageW(edit, WM_SETFONT, reinterpret_cast<WPARAM>(m_editFont), TRUE);
@@ -548,216 +688,689 @@ void CMainWindow::ApplyTheme()
         codeFont = theme.codeFont;
     }
     m_canvas.SetCodeFont(codeFont);
-    m_view.ClearCache();
+    for (const std::unique_ptr<CPage>& page : m_pages)
+    {
+        page->OnSettings();
+    }
+
+    // 배율이 바뀌었을 수 있으므로 입력 칸의 자리를 처음부터 다시 잡는다
+    for (D2D1_RECT_F& rect : m_editRects)
+    {
+        rect = D2D1::RectF(0.0f, 0.0f, 0.0f, 0.0f);
+    }
+    m_gridRevision = -1;
     Refresh();
 }
 
-void CMainWindow::UpdatePathBoxes()
+void CMainWindow::Refresh()
 {
-    for (int i = SIDE_LEFT; i < SIDE_COUNT; ++i)
+    Layout();
+    UpdateTitle();
+    Redraw();
+}
+
+CPage* CMainWindow::GetPage() const
+{
+    if (m_active < 0 || m_active >= static_cast<int>(m_pages.size()))
     {
-        std::wstring path = m_document.GetFile(static_cast<Side>(i)).GetPath();
-        if (m_screen == SCREEN_FOLDER)
+        return nullptr;
+    }
+    return m_pages[m_active].get();
+}
+
+CFilePage* CMainWindow::GetFilePage() const
+{
+    return dynamic_cast<CFilePage*>(GetPage());
+}
+
+CFolderPage* CMainWindow::GetFolderPage() const
+{
+    CFolderPage* found = nullptr;
+
+    for (const std::unique_ptr<CPage>& page : m_pages)
+    {
+        CFolderPage* folder = dynamic_cast<CFolderPage*>(page.get());
+        if (folder != nullptr && (found == nullptr || folder->id == m_lastFolderId))
         {
-            path = m_folders[i];
+            found = folder;
         }
-        SetWindowTextW(m_edits[i], path.c_str());
+    }
+    return found;
+}
+
+int CMainWindow::AddPage(std::unique_ptr<CPage> page)
+{
+    if (page->id == 0)
+    {
+        page->id = m_nextId++;
+    }
+    m_pages.push_back(std::move(page));
+    SelectPage(static_cast<int>(m_pages.size()) - 1);
+    return m_active;
+}
+
+void CMainWindow::SelectPage(int index)
+{
+    CPage* old = GetPage();
+
+    if (old != nullptr && index != m_active)
+    {
+        old->OnDeactivate();
+    }
+    m_active = std::clamp(index, -1, static_cast<int>(m_pages.size()) - 1);
+    if (GetPage() != nullptr && dynamic_cast<CFolderPage*>(GetPage()) != nullptr)
+    {
+        m_lastFolderId = GetPage()->id;
+        m_treeScroll = 0.0f;
+    }
+    m_gridRevision = -1;
+    UpdatePathBoxes();
+    if (GetFilePage() != nullptr)
+    {
+        GetFilePage()->SetFind(GetEditText(EDIT_FIND), m_findOptions);
+    }
+    Refresh();
+    SetFocus(m_window);
+    PostMessageW(m_window, WM_CHECK_DISK, 0, 0);
+}
+
+bool CMainWindow::ClosePage(int index)
+{
+    if (index < 0 || index >= static_cast<int>(m_pages.size()))
+    {
+        return true;
+    }
+    if (index != m_active)
+    {
+        // 무엇을 저장할지 묻기 전에 그 화면을 보여 준다. 고친 것이 없으면 그냥 닫는다.
+        if (m_pages[index]->IsModified())
+        {
+            SelectPage(index);
+        }
+    }
+    if (!m_pages[index]->CanClose())
+    {
+        return false;
+    }
+
+    // 버전 관리 도구가 결과를 알 수 있도록 마지막으로 닫은 화면의 결과를 종료 코드로 남긴다
+    CFilePage* file = dynamic_cast<CFilePage*>(m_pages[index].get());
+    CMergePage* merge = dynamic_cast<CMergePage*>(m_pages[index].get());
+    m_exitCode = 0;
+    if ((file != nullptr && file->GetDocument().GetDiffCount() > 0) || (merge != nullptr && !merge->IsResolved()))
+    {
+        m_exitCode = 1;
+    }
+
+    int next = m_active;
+    if (index < m_active || m_active == static_cast<int>(m_pages.size()) - 1)
+    {
+        --next;
+    }
+    m_pages[index]->OnDeactivate();
+    m_pages.erase(m_pages.begin() + index);
+    m_active = -1;
+    if (next < 0 && !m_pages.empty())
+    {
+        next = 0;
+    }
+    SelectPage(next);
+    return true;
+}
+
+void CMainWindow::OnClose()
+{
+    for (int i = 0; i < static_cast<int>(m_pages.size()); ++i)
+    {
+        if (m_pages[i]->IsModified())
+        {
+            SelectPage(i);
+        }
+        if (!m_pages[i]->CanClose())
+        {
+            return;
+        }
+    }
+
+    WINDOWPLACEMENT place = {};
+    place.length = sizeof(place);
+    GetWindowPlacement(m_window, &place);
+    m_settings.maximized = place.showCmd == SW_SHOWMAXIMIZED;
+    m_settings.windowWidth = place.rcNormalPosition.right - place.rcNormalPosition.left;
+    m_settings.windowHeight = place.rcNormalPosition.bottom - place.rcNormalPosition.top;
+    SaveSettings(m_settings);
+
+    CFilePage* file = GetFilePage();
+    CMergePage* merge = dynamic_cast<CMergePage*>(GetPage());
+    if (file != nullptr)
+    {
+        m_exitCode = static_cast<int>(file->GetDocument().GetDiffCount() > 0);
+    }
+    if (merge != nullptr)
+    {
+        m_exitCode = static_cast<int>(!merge->IsResolved());
+    }
+    m_active = -1;
+    m_pages.clear();
+    DestroyWindow(m_window);
+}
+
+void CMainWindow::Open(const OpenRequest& request)
+{
+    std::wstring left = GetFullPath(request.left);
+    std::wstring right = GetFullPath(request.right);
+
+    if (!request.git.empty())
+    {
+        OpenGit(GetFullPath(request.git));
+        return;
+    }
+    if (!request.base.empty())
+    {
+        OpenMerge(left, GetFullPath(request.base), right, GetFullPath(request.output));
+        return;
+    }
+    if (left.empty() && right.empty())
+    {
+        return;
+    }
+    OpenPair(left, right);
+    if (GetFilePage() != nullptr)
+    {
+        GetFilePage()->SetNames(request.leftName, request.rightName);
+        if (request.line > 0)
+        {
+            GetFilePage()->GoToLine(request.line);
+        }
+        UpdatePathBoxes();
     }
 }
 
-void CMainWindow::SetZoom(int zoom)
+void CMainWindow::OpenPair(const std::wstring& left, const std::wstring& right)
 {
-    float before = m_settings.GetLineHeight();
+    std::wstring paths[SIDE_COUNT] = { left, right };
 
-    m_settings.zoom = std::clamp(zoom, MIN_ZOOM, MAX_ZOOM);
-    m_view.OnZoom(m_settings.GetLineHeight() / before);
+    // 한쪽만 폴더면 그 안에서 같은 이름의 파일을 찾는다
+    if (IsFolderPath(left) && !right.empty() && !IsFolderPath(right))
+    {
+        paths[SIDE_LEFT] = left + L"\\" + GetFileName(right);
+    }
+    if (IsFolderPath(right) && !left.empty() && !IsFolderPath(left))
+    {
+        paths[SIDE_RIGHT] = right + L"\\" + GetFileName(left);
+    }
+
+    // 이미 열려 있으면 그 탭으로 간다
+    for (size_t i = 0; i < m_pages.size(); ++i)
+    {
+        std::wstring openLeft;
+        std::wstring openRight;
+        if (m_pages[i]->GetPaths(openLeft, openRight) && _wcsicmp(openLeft.c_str(), paths[SIDE_LEFT].c_str()) == 0 && _wcsicmp(openRight.c_str(), paths[SIDE_RIGHT].c_str()) == 0)
+        {
+            SelectPage(static_cast<int>(i));
+            return;
+        }
+    }
+
+    if (IsFolderPath(paths[SIDE_LEFT]) || IsFolderPath(paths[SIDE_RIGHT]))
+    {
+        std::unique_ptr<CFolderPage> page(new CFolderPage(*this));
+        page->id = m_nextId++;
+        for (int side = SIDE_LEFT; side < SIDE_COUNT; ++side)
+        {
+            if (!paths[side].empty())
+            {
+                page->OpenSide(static_cast<Side>(side), paths[side]);
+            }
+        }
+        m_sideTab = SIDE_TAB_FOLDER;
+        AddPage(std::move(page));
+    }
+    else
+    {
+        std::unique_ptr<CFilePage> page(new CFilePage(*this));
+        page->OpenPair(paths[SIDE_LEFT], paths[SIDE_RIGHT]);
+        if (!page->GetDocument().IsOpen(SIDE_LEFT) && !page->GetDocument().IsOpen(SIDE_RIGHT))
+        {
+            return;
+        }
+        AddPage(std::move(page));
+    }
+    if (!paths[SIDE_LEFT].empty() && !paths[SIDE_RIGHT].empty())
+    {
+        AddRecent(m_settings, paths[SIDE_LEFT], paths[SIDE_RIGHT]);
+    }
+}
+
+void CMainWindow::OpenMemoryPair(const std::wstring& name, const std::string& left, const std::string& right)
+{
+    std::unique_ptr<CFilePage> page(new CFilePage(*this));
+
+    page->OpenMemory(name, left, right);
+    AddPage(std::move(page));
+}
+
+void CMainWindow::OpenMerge(const std::wstring& left, const std::wstring& base, const std::wstring& right, const std::wstring& output)
+{
+    std::unique_ptr<CMergePage> page(new CMergePage(*this));
+
+    if (page->Open(left, base, right, output))
+    {
+        AddPage(std::move(page));
+    }
+}
+
+void CMainWindow::OpenGit(const std::wstring& folder)
+{
+    std::unique_ptr<CGitPage> page(new CGitPage(*this));
+
+    page->id = m_nextId++;
+    if (page->Open(folder))
+    {
+        AddPage(std::move(page));
+    }
+}
+
+// 클립보드의 글을 왼쪽에 놓는다. 오른쪽은 경로 칸에서 고르거나 붙여 넣으면 된다.
+void CMainWindow::OpenClipboard()
+{
+    std::wstring text;
+
+    if (!::OpenClipboard(m_window))
+    {
+        return;
+    }
+    HANDLE data = GetClipboardData(CF_UNICODETEXT);
+    if (data != nullptr)
+    {
+        text = static_cast<const wchar_t*>(GlobalLock(data));
+        GlobalUnlock(data);
+    }
+    CloseClipboard();
+
+    int length = WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0, nullptr, nullptr);
+    std::string bytes(length, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), &bytes[0], length, nullptr, nullptr);
+    OpenMemoryPair(L"클립보드.txt", bytes, std::string());
+}
+
+// 경로 칸이나 끌어 놓기로 한쪽을 연다
+void CMainWindow::OpenPath(Side side, const std::wstring& path)
+{
+    std::wstring full = GetFullPath(path);
+    CFilePage* file = GetFilePage();
+    CFolderPage* folder = dynamic_cast<CFolderPage*>(GetPage());
+    std::wstring others[SIDE_COUNT] = { GetFullPath(CleanPath(GetEditText(EDIT_LEFT))), GetFullPath(CleanPath(GetEditText(EDIT_RIGHT))) };
+
+    if (full.empty())
+    {
+        return;
+    }
+    if (IsFolderPath(full))
+    {
+        if (folder != nullptr)
+        {
+            folder->OpenSide(side, full);
+            Refresh();
+        }
+        else
+        {
+            // 반대쪽 칸에 적힌 것도 폴더일 때만 함께 연다
+            others[side] = full;
+            for (std::wstring& other : others)
+            {
+                if (!IsFolderPath(other))
+                {
+                    other.clear();
+                }
+            }
+            OpenPair(others[SIDE_LEFT], others[SIDE_RIGHT]);
+        }
+    }
+    else if (file != nullptr)
+    {
+        if (file->GetDocument().IsModified(side) && !file->CanClose())
+        {
+            return;
+        }
+        file->OpenSide(side, full);
+        m_gridRevision = -1;
+    }
+    else
+    {
+        std::wstring pair[SIDE_COUNT];
+        pair[side] = full;
+        OpenPair(pair[SIDE_LEFT], pair[SIDE_RIGHT]);
+    }
+
+    std::wstring left;
+    std::wstring right;
+    if (GetPage() != nullptr && GetPage()->GetPaths(left, right) && !left.empty() && !right.empty())
+    {
+        AddRecent(m_settings, left, right);
+    }
+    UpdatePathBoxes();
     Refresh();
 }
 
-// 문서나 설정이 바뀐 뒤 화면 전체를 맞춘다
-void CMainWindow::Refresh()
+void CMainWindow::OnDropFiles(HDROP drop)
 {
-    m_view.Update();
-    Layout();
-    UpdateTitle();
-    InvalidateRect(m_window, nullptr, FALSE);
+    UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+    std::vector<std::wstring> paths;
+    POINT point = {};
+
+    DragQueryPoint(drop, &point);
+    for (UINT i = 0; i < count && i < 3; ++i)
+    {
+        std::wstring path(DragQueryFileW(drop, i, nullptr, 0) + 1, L'\0');
+        DragQueryFileW(drop, i, &path[0], static_cast<UINT>(path.size()));
+        path.resize(wcslen(path.c_str()));
+        paths.push_back(path);
+    }
+    DragFinish(drop);
+
+    if (paths.size() == 2)
+    {
+        OpenPair(paths[0], paths[1]);
+    }
+    if (paths.size() == 1)
+    {
+        // 놓은 쪽에 연다
+        Side side = SIDE_LEFT;
+        if (point.x / m_canvas.GetScale() > (m_pageRect.left + m_pageRect.right) / 2.0f)
+        {
+            side = SIDE_RIGHT;
+        }
+        OpenPath(side, paths[0]);
+    }
+    if (paths.size() == 3)
+    {
+        SetMessage(L"세 파일을 합치려면 파일 메뉴의 3-way 병합을 쓰십시오");
+    }
 }
 
 void CMainWindow::UpdateTitle()
 {
     std::wstring title;
 
-    for (int i = SIDE_LEFT; i < SIDE_COUNT; ++i)
+    if (GetPage() != nullptr)
     {
-        Side side = static_cast<Side>(i);
-        if (!m_document.IsOpen(side))
+        if (GetPage()->IsModified())
         {
-            continue;
+            title = L"*";
         }
-        if (!title.empty())
+        title += GetPage()->GetTitle() + L" - ";
+    }
+    SetWindowTextW(m_window, (title + APP_NAME).c_str());
+}
+
+void CMainWindow::UpdatePathBoxes()
+{
+    std::wstring left;
+    std::wstring right;
+
+    if (GetPage() != nullptr)
+    {
+        GetPage()->GetPaths(left, right);
+    }
+    SetWindowTextW(m_edits[EDIT_LEFT], left.c_str());
+    SetWindowTextW(m_edits[EDIT_RIGHT], right.c_str());
+}
+
+std::wstring CMainWindow::GetEditText(EditId id) const
+{
+    std::wstring text(GetWindowTextLengthW(m_edits[id]) + 1, L'\0');
+
+    GetWindowTextW(m_edits[id], &text[0], static_cast<int>(text.size()));
+    text.resize(wcslen(text.c_str()));
+    return text;
+}
+
+void CMainWindow::OnEditReturn(EditId id)
+{
+    switch (id)
+    {
+    case EDIT_LEFT:
+        OpenPath(SIDE_LEFT, CleanPath(GetEditText(EDIT_LEFT)));
+        SetFocus(m_window);
+        break;
+    case EDIT_RIGHT:
+        OpenPath(SIDE_RIGHT, CleanPath(GetEditText(EDIT_RIGHT)));
+        SetFocus(m_window);
+        break;
+    case EDIT_FIND:
+        // 계속 Enter 를 눌러 훑을 수 있도록 입력 칸을 떠나지 않는다
+        if (GetKeyState(VK_SHIFT) < 0)
         {
-            title += L" / ";
+            OnCommand(CMD_FIND_PREVIOUS, 0);
         }
-        if (m_document.IsModified(side))
+        else
         {
-            title += L"*";
+            OnCommand(CMD_FIND_NEXT, 0);
         }
-        title += GetFileName(m_document.GetFile(side).GetPath());
+        break;
+    case EDIT_REPLACE:
+        OnCommand(CMD_REPLACE_ONE, 0);
+        break;
+    default:
+        break;
     }
-    if (m_screen == SCREEN_FOLDER)
+}
+
+void CMainWindow::StartFind(bool replace)
+{
+    CFilePage* file = GetFilePage();
+
+    if (file == nullptr)
     {
-        title = GetFileName(m_folders[SIDE_LEFT]) + L" / " + GetFileName(m_folders[SIDE_RIGHT]);
+        return;
     }
-    if (!title.empty())
+
+    // 고른 글자가 한 줄 안에 있으면 그것을 찾는다
+    TextPos begin;
+    TextPos end;
+    file->GetView().GetSelection(begin, end);
+    if (file->GetView().HasSelection() && begin.line == end.line)
     {
-        title += L" - ";
+        SetWindowTextW(m_edits[EDIT_FIND], file->GetDocument().GetText(file->GetView().GetFocusSide(), begin, end).c_str());
     }
-    title += APP_NAME;
-    SetWindowTextW(m_window, title.c_str());
-}
+    m_bottomTab = BOTTOM_FIND;
+    m_settings.showBottom = true;
+    Refresh();
+    UpdateFind();
 
-void CMainWindow::AddButton(std::vector<ToolButton>& buttons, int command, const wchar_t* text, bool checked, bool enabled, float& x)
-{
-    ToolButton button;
-    float width = m_canvas.MeasureText(text, FONT_UI, 13.0f) + 22.0f;
-
-    button.command = command;
-    button.text = text;
-    button.checked = checked;
-    button.enabled = enabled;
-    button.rect = D2D1::RectF(x, 8.0f, x + width, 38.0f);
-    buttons.push_back(button);
-    x += width + 6.0f;
-}
-
-// 두 화면에 모두 있는 오른쪽 단추
-void CMainWindow::AddCommonButtons(std::vector<ToolButton>& buttons, float& x)
-{
-    AddButton(buttons, CMD_RULE, L"규칙", false, true, x);
-    AddButton(buttons, CMD_THEME, L"테마", false, true, x);
-    AddButton(buttons, CMD_SETTINGS, L"설정", false, true, x);
-}
-
-void CMainWindow::LayoutFileButtons(std::vector<ToolButton>& left, std::vector<ToolButton>& right, float& leftWidth, float& rightWidth)
-{
-    bool hasHunk = m_view.GetCurrentHunk() >= 0;
-    bool hasDiff = m_document.GetDiffCount() > 0;
-    bool modified = m_document.IsModified(SIDE_LEFT) || m_document.IsModified(SIDE_RIGHT);
-
-    if (!m_folders[SIDE_LEFT].empty() && !m_folders[SIDE_RIGHT].empty())
+    EditId target = EDIT_FIND;
+    if (replace && !GetEditText(EDIT_FIND).empty())
     {
-        AddButton(left, CMD_TO_FOLDER, L"폴더로", false, true, leftWidth);
-        leftWidth += 10.0f;
+        target = EDIT_REPLACE;
     }
-    AddButton(left, CMD_VIEW_ALL, L"전체", m_settings.viewMode == VIEW_ALL, true, leftWidth);
-    AddButton(left, CMD_VIEW_DIFF, L"차이만", m_settings.viewMode == VIEW_DIFF_ONLY, true, leftWidth);
-    AddButton(left, CMD_VIEW_CONTEXT, L"차이와 주변", m_settings.viewMode == VIEW_DIFF_CONTEXT, true, leftWidth);
-    leftWidth += 10.0f;
-    AddButton(left, CMD_PREVIOUS, L"이전", false, hasDiff, leftWidth);
-    AddButton(left, CMD_NEXT, L"다음", false, hasDiff, leftWidth);
-    leftWidth += 10.0f;
-    AddButton(left, CMD_COPY_LEFT, L"왼쪽으로", false, hasHunk, leftWidth);
-    AddButton(left, CMD_COPY_RIGHT, L"오른쪽으로", false, hasHunk, leftWidth);
-    AddButton(left, CMD_UNDO, L"되돌리기", false, m_document.CanUndo(), leftWidth);
-
-    AddButton(right, CMD_STYLE_NORMAL, L"일반", m_settings.style == STYLE_NORMAL, true, rightWidth);
-    AddButton(right, CMD_STYLE_RIBBON, L"연결 띠", m_settings.style == STYLE_RIBBON, true, rightWidth);
-    rightWidth += 10.0f;
-    AddCommonButtons(right, rightWidth);
-    AddButton(right, CMD_SAVE, L"저장", false, modified, rightWidth);
+    SetFocus(m_edits[target]);
+    SendMessageW(m_edits[target], EM_SETSEL, 0, -1);
 }
 
-void CMainWindow::LayoutFolderButtons(std::vector<ToolButton>& left, std::vector<ToolButton>& right, float& leftWidth, float& rightWidth)
+void CMainWindow::UpdateFind()
 {
-    FolderFilter filter = m_folderView.GetFilter();
+    if (GetFilePage() == nullptr)
+    {
+        return;
+    }
+    GetFilePage()->SetFind(GetEditText(EDIT_FIND), m_findOptions);
+    m_gridRevision = -1;
+    if (!GetEditText(EDIT_FIND).empty() && m_bottomTab != BOTTOM_FIND)
+    {
+        m_bottomTab = BOTTOM_FIND;
+        Layout();
+    }
+    Redraw();
+}
 
-    AddButton(left, CMD_FILTER_ALL, L"전체", filter == FOLDER_SHOW_ALL, true, leftWidth);
-    AddButton(left, CMD_FILTER_DIFFERENT, L"다른 것만", filter == FOLDER_SHOW_DIFFERENT, true, leftWidth);
-    AddButton(left, CMD_FILTER_ONE_SIDE, L"한쪽에만", filter == FOLDER_SHOW_ONE_SIDE, true, leftWidth);
-    leftWidth += 10.0f;
-    AddButton(left, CMD_PREVIOUS, L"이전", false, true, leftWidth);
-    AddButton(left, CMD_NEXT, L"다음", false, true, leftWidth);
-    AddButton(left, CMD_RELOAD, L"다시 비교", false, true, leftWidth);
-    AddCommonButtons(right, rightWidth);
+void CMainWindow::FillDiffGrid()
+{
+    static const wchar_t* const names[] = { L"", L"수정", L"추가", L"삭제", L"무시" };
+    static const DiffColor colors[] = { DIFF_COLOR_MINOR, DIFF_COLOR_MODIFIED, DIFF_COLOR_ADDED, DIFF_COLOR_REMOVED, DIFF_COLOR_MINOR };
+
+    CFilePage* file = GetFilePage();
+    const Theme& theme = m_settings.GetTheme();
+
+    m_diffGrid.rows.clear();
+    if (file == nullptr)
+    {
+        return;
+    }
+
+    const CDocument& document = file->GetDocument();
+    for (const Hunk& hunk : document.GetHunks())
+    {
+        GridRow row;
+        const DiffRow& first = document.GetRows()[hunk.rowBegin];
+        std::wstring kind = names[hunk.kind];
+        std::wstring numbers[SIDE_COUNT];
+        std::wstring text;
+
+        for (int side = SIDE_LEFT; side < SIDE_COUNT; ++side)
+        {
+            int count = hunk.lineEnd[side] - hunk.lineBegin[side];
+            if (count > 0)
+            {
+                numbers[side] = std::to_wstring(hunk.lineBegin[side] + 1);
+                text = document.GetFile(static_cast<Side>(side)).lines[hunk.lineBegin[side]].text;
+            }
+            if (count > 1)
+            {
+                numbers[side] += L"-" + std::to_wstring(hunk.lineEnd[side]);
+            }
+        }
+        row.mark = theme.wordColor[colors[hunk.kind]];
+        if (first.moved >= 0)
+        {
+            kind = L"이동";
+            row.mark = theme.wordColor[DIFF_COLOR_MOVED];
+        }
+
+        size_t begin = text.find_first_not_of(L" \t");
+        if (begin != std::wstring::npos)
+        {
+            text = text.substr(begin, 200);
+        }
+        row.cells = { kind, numbers[SIDE_LEFT], numbers[SIDE_RIGHT], text };
+        m_diffGrid.rows.push_back(row);
+    }
+}
+
+void CMainWindow::FillFindGrid()
+{
+    const size_t MAX_ROWS = 5000;
+    CFilePage* file = GetFilePage();
+
+    m_findGrid.rows.clear();
+    m_findGrid.selected = -1;
+    if (file == nullptr)
+    {
+        return;
+    }
+    for (const FindHit& hit : file->GetHits())
+    {
+        GridRow row;
+        std::wstring place = L"왼쪽 ";
+        const std::wstring& text = file->GetDocument().GetFile(hit.side).lines[hit.line].text;
+
+        if (hit.side == SIDE_RIGHT)
+        {
+            place = L"오른쪽 ";
+        }
+        row.cells = { place + std::to_wstring(hit.line + 1) + L"줄", text.substr(0, 300) };
+        m_findGrid.rows.push_back(row);
+        if (m_findGrid.rows.size() >= MAX_ROWS)
+        {
+            break;
+        }
+    }
+}
+
+// 입력 칸은 Windows 의 창이라 자리가 바뀔 때만 옮긴다. 매번 옮기면 깜빡인다.
+void CMainWindow::PlaceEdit(EditId id, const D2D1_RECT_F& rect, bool visible)
+{
+    if (visible != m_editShown[id])
+    {
+        m_editShown[id] = visible;
+        if (visible)
+        {
+            ShowWindow(m_edits[id], SW_SHOWNA);
+        }
+        else
+        {
+            ShowWindow(m_edits[id], SW_HIDE);
+        }
+    }
+    if (!visible || memcmp(&rect, &m_editRects[id], sizeof(rect)) == 0)
+    {
+        return;
+    }
+
+    float scale = m_canvas.GetScale();
+    m_editRects[id] = rect;
+    MoveWindow(m_edits[id], static_cast<int>(rect.left * scale), static_cast<int>(rect.top * scale), static_cast<int>((rect.right - rect.left) * scale), static_cast<int>((rect.bottom - rect.top) * scale), TRUE);
 }
 
 void CMainWindow::Layout()
 {
-    if (m_edits[SIDE_LEFT] == nullptr)
+    if (m_edits[EDIT_LEFT] == nullptr)
     {
         return;
     }
 
     D2D1_SIZE_F size = m_canvas.GetSize();
-    std::vector<ToolButton> left;
-    std::vector<ToolButton> right;
-    float leftWidth = 12.0f;
-    float rightWidth = 0.0f;
+    float top = MENU_HEIGHT + TOOL_HEIGHT;
+    float bottom = size.height - STATUS_HEIGHT;
+    float left = 0.0f;
+    std::wstring pathLeft;
+    std::wstring pathRight;
+    bool hasPaths = GetPage() == nullptr || GetPage()->GetPaths(pathLeft, pathRight);
 
-    if (m_screen == SCREEN_FOLDER)
-    {
-        LayoutFolderButtons(left, right, leftWidth, rightWidth);
-    }
-    else
-    {
-        LayoutFileButtons(left, right, leftWidth, rightWidth);
-    }
+    // 아래 창에 보여 줄 것이 있는 화면은 파일 비교뿐이다
+    bool showBottom = m_settings.showBottom && GetFilePage() != nullptr;
 
-    // 한 줄에 다 들어가지 않으면 오른쪽 묶음을 둘째 줄로 내린다
-    float move = size.width - rightWidth - 6.0f;
-    float down = 0.0f;
-    if (leftWidth + rightWidth + 16.0f > size.width)
+    m_menuRect = D2D1::RectF(0.0f, 0.0f, size.width, MENU_HEIGHT);
+    m_toolRect = D2D1::RectF(0.0f, MENU_HEIGHT, size.width, top);
+    m_statusRect = D2D1::RectF(0.0f, bottom, size.width, size.height);
+    m_bottomRect = D2D1::RectF(0.0f, bottom, size.width, bottom);
+    if (showBottom)
     {
-        move = 12.0f;
-        down = TOOL_ROW_HEIGHT;
-    }
-    for (ToolButton& button : right)
-    {
-        button.rect.left += move;
-        button.rect.right += move;
-        button.rect.top += down;
-        button.rect.bottom += down;
-    }
-    m_toolHeight = TOOL_ROW_HEIGHT + 8.0f + down;
-    m_buttons = left;
-    m_buttons.insert(m_buttons.end(), right.begin(), right.end());
-
-    // 경로 줄: 왼쪽 칸, 열기, 좌우 바꾸기, 오른쪽 칸, 열기
-    float top = m_toolHeight + 6.0f;
-    float middle = size.width / 2.0f;
-    int browse[SIDE_COUNT] = { CMD_BROWSE_LEFT, CMD_BROWSE_RIGHT };
-    float begin[SIDE_COUNT] = { 12.0f, middle + 32.0f };
-    float end[SIDE_COUNT] = { middle - 32.0f, size.width - 12.0f };
-    for (int side = SIDE_LEFT; side < SIDE_COUNT; ++side)
-    {
-        ToolButton button;
-        button.command = browse[side];
-        button.text = L"열기";
-        button.rect = D2D1::RectF(end[side] - 48.0f, top, end[side], top + 28.0f);
-        m_buttons.push_back(button);
-        m_editRects[side] = D2D1::RectF(begin[side], top, end[side] - 54.0f, top + 28.0f);
+        m_settings.bottomHeight = std::clamp(m_settings.bottomHeight, 90.0f, std::max(90.0f, bottom - top - 200.0f));
+        m_bottomRect.top = bottom - m_settings.bottomHeight;
+        bottom = m_bottomRect.top - SPLIT;
     }
 
-    ToolButton swap;
-    swap.command = CMD_SWAP;
-    swap.text = L"\x21C4";
-    swap.rect = D2D1::RectF(middle - 18.0f, top, middle + 18.0f, top + 28.0f);
-    m_buttons.push_back(swap);
-
-    float scale = m_canvas.GetScale();
-    for (int side = SIDE_LEFT; side < SIDE_COUNT; ++side)
+    m_sideRect = D2D1::RectF(0.0f, top, 0.0f, bottom);
+    if (m_settings.showSide)
     {
-        const D2D1_RECT_F& rect = m_editRects[side];
-        int left = static_cast<int>((rect.left + 8.0f) * scale);
-        int upper = static_cast<int>((rect.top + 5.0f) * scale);
-        int wide = static_cast<int>((rect.right - rect.left - 16.0f) * scale);
-        int high = static_cast<int>(19.0f * scale);
-        MoveWindow(m_edits[side], left, upper, wide, high, TRUE);
+        m_settings.sideWidth = std::clamp(m_settings.sideWidth, 140.0f, std::max(140.0f, size.width - 500.0f));
+        m_sideRect.right = m_settings.sideWidth;
+        left = m_sideRect.right + SPLIT;
     }
 
-    D2D1_RECT_F body = D2D1::RectF(0.0f, m_toolHeight + PATH_HEIGHT, size.width, size.height - STATUS_HEIGHT);
-    m_view.SetRect(body);
-    m_folderView.SetRect(body);
+    m_tabRect = D2D1::RectF(left, top, size.width, top + TAB_HEIGHT);
+    m_pathRect = D2D1::RectF(left, m_tabRect.bottom, size.width, m_tabRect.bottom);
+    if (hasPaths)
+    {
+        m_pathRect.bottom += PATH_HEIGHT;
+    }
+    m_docRect = D2D1::RectF(left, bottom - DOC_HEIGHT, size.width, bottom);
+    m_pageRect = D2D1::RectF(left, m_pathRect.bottom, size.width, m_docRect.top);
+
+    // 경로 칸: 아이콘 + 입력 + 펼침 단추. 가운데에 좌우 바꾸기 단추가 들어간다.
+    float middle = (left + size.width) / 2.0f;
+    PlaceEdit(EDIT_LEFT, D2D1::RectF(left + 34.0f, m_pathRect.top + 8.0f, middle - 44.0f, m_pathRect.top + 25.0f), hasPaths);
+    PlaceEdit(EDIT_RIGHT, D2D1::RectF(middle + 42.0f, m_pathRect.top + 8.0f, size.width - 34.0f, m_pathRect.top + 25.0f), hasPaths);
+
+    float search = size.width - 290.0f;
+    PlaceEdit(EDIT_FIND, D2D1::RectF(search + 26.0f, 8.0f, size.width - 16.0f, 25.0f), true);
+    PlaceEdit(EDIT_REPLACE, D2D1::RectF(380.0f, m_bottomRect.top + 9.0f, 560.0f, m_bottomRect.top + 26.0f), showBottom && m_bottomTab == BOTTOM_FIND);
+
+    if (GetPage() != nullptr)
+    {
+        GetPage()->SetRect(m_pageRect);
+    }
 }
 
 void CMainWindow::OnPaint()
@@ -769,560 +1382,1040 @@ void CMainWindow::OnPaint()
     {
         const Theme& theme = m_settings.GetTheme();
         D2D1_SIZE_F size = m_canvas.GetSize();
-        float pathBottom = m_toolHeight + PATH_HEIGHT;
 
-        m_canvas.FillRect(D2D1::RectF(0.0f, 0.0f, size.width, m_toolHeight), theme.toolBack);
-        m_canvas.FillRect(D2D1::RectF(0.0f, m_toolHeight, size.width, pathBottom), theme.panel);
-        if (m_screen == SCREEN_FOLDER)
+        // 화면 내용이 바뀌었으면 아래 목록도 맞춘다
+        CFilePage* file = GetFilePage();
+        if (file != nullptr && (m_gridPage != file->id || m_gridRevision != file->GetRevision()))
         {
-            m_folderView.Draw();
+            m_gridPage = file->id;
+            m_gridRevision = file->GetRevision();
+            FillDiffGrid();
+            FillFindGrid();
+        }
+
+        m_ui.Begin();
+        m_canvas.FillRect(D2D1::RectF(0.0f, 0.0f, size.width, size.height), theme.toolBack);
+        if (GetPage() != nullptr)
+        {
+            m_canvas.PushClip(m_pageRect);
+            GetPage()->Draw();
+            m_canvas.PopClip();
         }
         else
         {
-            m_view.Draw();
+            DrawEmpty();
         }
-        m_canvas.DrawLine(0.0f, m_toolHeight - 0.5f, size.width, m_toolHeight - 0.5f, theme.border, 1.0f);
-        m_canvas.DrawLine(0.0f, pathBottom - 0.5f, size.width, pathBottom - 0.5f, theme.border, 1.0f);
-        for (const D2D1_RECT_F& rect : m_editRects)
+        DrawMenuBar();
+        DrawToolBar();
+        if (m_settings.showSide)
         {
-            m_canvas.FillRound(rect, theme.corner, theme.background);
-            m_canvas.FrameRound(rect, theme.corner, theme.border, 1.0f);
+            DrawSide();
         }
-        DrawButtons();
+        DrawTabs();
+        DrawPathBar();
+        DrawDocumentStatus();
+        if (m_bottomRect.bottom > m_bottomRect.top)
+        {
+            DrawBottom();
+        }
         DrawStatus();
+        if (m_showTip)
+        {
+            m_ui.Tooltip();
+        }
         if (!m_canvas.End())
         {
-            m_view.ClearCache();
-            InvalidateRect(m_window, nullptr, FALSE);
+            for (const std::unique_ptr<CPage>& page : m_pages)
+            {
+                page->OnSettings();
+            }
+            Redraw();
         }
     }
     EndPaint(m_window, &paint);
 }
 
-void CMainWindow::DrawButtons()
+void CMainWindow::DrawMenuBar()
 {
+    static const wchar_t* const names[MENU_COUNT] = { L"파일(F)", L"편집(E)", L"비교(C)", L"보기(V)", L"저장소(G)", L"도구(T)", L"창(W)" };
+
     const Theme& theme = m_settings.GetTheme();
+    float x = 36.0f;
 
-    for (const ToolButton& button : m_buttons)
+    m_canvas.FillRect(m_menuRect, theme.toolBack);
+
+    // 프로그램 표시. 아이콘과 같은 모양을 작게 그린다.
+    m_canvas.FillRound(D2D1::RectF(9.0f, 7.0f, 27.0f, 25.0f), std::min(theme.corner, 4.0f), theme.accent);
+    m_ui.Icon(ICON_MERGE, 10.0f, 8.0f, theme.accentText, 1.5f);
+
+    for (int i = 0; i < MENU_COUNT; ++i)
     {
-        UINT32 back = theme.buttonBack;
-        UINT32 edge = theme.buttonEdge;
-        UINT32 text = theme.text;
+        float width = m_canvas.MeasureText(names[i], FONT_UI, 12.5f) + 14.0f;
+        D2D1_RECT_F rect = D2D1::RectF(x, 4.0f, x + width, MENU_HEIGHT - 4.0f);
+        if (m_ui.IsHot(rect))
+        {
+            m_canvas.FillRound(rect, std::min(theme.corner, 4.0f), theme.hoverBack);
+        }
+        m_canvas.DrawText(names[i], rect, FONT_UI, 12.5f, TEXT_CENTER, theme.text);
+        m_ui.AddHit(rect, CMD_MENU, i, true, std::wstring());
+        x += width + 1.0f;
+    }
 
-        if (button.checked)
+    // 지금 연 비교의 이름. 시안의 장비 이름 자리에 해당한다.
+    float search = m_menuRect.right - 290.0f;
+    if (GetPage() != nullptr)
+    {
+        std::wstring title = GetPage()->GetTitle();
+        float width = std::min(280.0f, m_canvas.MeasureText(title, FONT_UI, 12.5f) + 22.0f);
+        if (x + 12.0f + width < search - 8.0f)
         {
-            back = theme.checkedBack;
-            edge = theme.checkedEdge;
-            text = theme.checkedText;
+            D2D1_RECT_F rect = D2D1::RectF(x + 12.0f, 4.0f, x + 12.0f + width, MENU_HEIGHT - 4.0f);
+            m_canvas.FillRound(rect, std::min(theme.corner, 4.0f), theme.bar);
+            m_canvas.FrameRound(rect, std::min(theme.corner, 4.0f), theme.border, 1.0f);
+            m_canvas.DrawText(title, rect, FONT_UI, 12.5f, TEXT_CENTER, theme.text);
         }
-        else if (button.command == m_hoverCommand)
-        {
-            back = theme.hoverBack;
-        }
-        if (!button.enabled)
-        {
-            // 누를 수 없는 단추는 바탕 없이 흐린 글자만 남긴다
-            back = NO_COLOR;
-            text = 0xA0A0A0;
-            if (theme.dark)
-            {
-                text = 0x6D6D6D;
-            }
-        }
+    }
 
-        if (back != NO_COLOR)
-        {
-            m_canvas.FillRound(button.rect, theme.corner, back);
-        }
-        if (edge != NO_COLOR)
-        {
-            m_canvas.FrameRound(button.rect, theme.corner, edge, 1.0f);
-        }
-        m_canvas.DrawText(button.text, button.rect, FONT_UI, 13.0f, TEXT_CENTER, text);
+    UINT32 edge = theme.border;
+    if (GetFocus() == m_edits[EDIT_FIND])
+    {
+        edge = theme.checkedEdge;
+    }
+    D2D1_RECT_F box = D2D1::RectF(search, 4.0f, m_menuRect.right - 10.0f, MENU_HEIGHT - 4.0f);
+    m_canvas.FillRound(box, std::min(theme.corner, 6.0f), theme.background);
+    m_canvas.FrameRound(box, std::min(theme.corner, 6.0f), edge, 1.0f);
+    m_ui.Icon(ICON_SEARCH, search + 6.0f, 8.0f, theme.muted);
+}
+
+static std::wstring GetViewName(ViewMode mode)
+{
+    switch (mode)
+    {
+    case VIEW_DIFF_ONLY:
+        return L"diff 코드만 보기";
+    case VIEW_DIFF_CONTEXT:
+        return L"diff근처 코드 보기";
+    default:
+        return L"전체 코드 보기";
     }
 }
 
-std::wstring CMainWindow::GetFileStatus() const
+void CMainWindow::DrawToolBar()
 {
-    if (!m_document.IsOpen(SIDE_LEFT) || !m_document.IsOpen(SIDE_RIGHT))
+    const Theme& theme = m_settings.GetTheme();
+    bool compact = m_toolRect.right < COMPACT_WIDTH;
+    float x = 6.0f;
+    float y = m_toolRect.top + 4.0f;
+    std::wstring empty;
+
+    m_canvas.FillRect(m_toolRect, theme.toolBack);
+    m_canvas.DrawLine(0.0f, m_toolRect.bottom - 0.5f, m_toolRect.right, m_toolRect.bottom - 0.5f, theme.border, 1.0f);
+
+    m_ui.ToolButton(x, y, ICON_FILE, empty, CMD_OPEN_FILES, L"파일 비교 열기 (Ctrl+O)");
+    m_ui.ToolButton(x, y, ICON_FOLDER, empty, CMD_OPEN_FOLDERS, L"폴더 비교 열기 (Ctrl+Shift+O)");
+    m_ui.ToolButton(x, y, ICON_SAVE, empty, CMD_SAVE, L"저장 (Ctrl+S)", IsEnabled(CMD_SAVE));
+    m_ui.ToolSeparator(x, y);
+    if (GetPage() == nullptr)
     {
-        return L"비교할 두 파일이나 폴더를 여십시오";
+        return;
     }
 
-    int count = m_document.GetDiffCount();
-    int ignored = static_cast<int>(m_document.GetHunks().size()) - count;
-    std::wstring text;
-
-    if (count > 0)
+    CFilePage* file = GetFilePage();
+    if (file != nullptr)
     {
-        text = L"차이 " + std::to_wstring(count) + L"곳";
+        m_ui.ToolButton(x, y, ICON_UNDO, empty, CMD_UNDO, L"되돌리기 (Ctrl+Z)", IsEnabled(CMD_UNDO));
+        m_ui.ToolButton(x, y, ICON_REDO, empty, CMD_REDO, L"다시 하기 (Ctrl+Y)", IsEnabled(CMD_REDO));
+        m_ui.ToolSeparator(x, y);
+    }
+
+    std::wstring labels[] = { L"이전", L"다음", L"왼쪽으로", L"오른쪽으로" };
+    if (compact)
+    {
+        for (std::wstring& label : labels)
+        {
+            label.clear();
+        }
+    }
+    if (dynamic_cast<CGitPage*>(GetPage()) == nullptr)
+    {
+        m_ui.ToolButton(x, y, ICON_UP, labels[0], CMD_PREVIOUS, L"이전 차이 (F7)", IsEnabled(CMD_PREVIOUS));
+        m_ui.ToolButton(x, y, ICON_DOWN, labels[1], CMD_NEXT, L"다음 차이 (F8)", IsEnabled(CMD_NEXT));
+        m_ui.ToolSeparator(x, y);
+        m_ui.ToolButton(x, y, ICON_LEFT, labels[2], CMD_COPY_LEFT, L"왼쪽으로 복사 (Alt+←)", IsEnabled(CMD_COPY_LEFT));
+        m_ui.ToolButton(x, y, ICON_RIGHT, labels[3], CMD_COPY_RIGHT, L"오른쪽으로 복사 (Alt+→)", IsEnabled(CMD_COPY_RIGHT));
+    }
+    if (file != nullptr)
+    {
+        IconId lock = ICON_UNLOCK;
+        std::wstring text = L"편집 가능";
+        if (m_settings.editLock)
+        {
+            lock = ICON_LOCK;
+            text = L"편집 잠금";
+        }
+        if (compact)
+        {
+            text.clear();
+        }
+        m_ui.ToolSeparator(x, y);
+        m_ui.ToolButton(x, y, lock, text, CMD_LOCK, L"키보드 입력 막기 (Ctrl+L)", true, m_settings.editLock);
+        m_ui.ToolSeparator(x, y);
+        m_ui.Combo(D2D1::RectF(x, y + 1.0f, x + 150.0f, y + 25.0f), GetViewName(m_settings.viewMode), CMD_VIEW_MENU, 0, L"보여 줄 범위 (Ctrl+1, 2, 3)");
+        x += 154.0f;
+    }
+    if (file != nullptr || GetFolderPage() == GetPage())
+    {
+        m_ui.Combo(D2D1::RectF(x, y + 1.0f, x + 72.0f, y + 25.0f), L"규칙", CMD_RULE_MENU, 0, L"차이로 치지 않을 것");
+        x += 74.0f;
+    }
+    GetPage()->DrawTools(x, y);
+
+    // 테마는 오른쪽 끝에 둔다. 왼쪽 단추들과 겹치면 숨긴다. 메뉴에서도 바꿀 수 있다.
+    float right = m_toolRect.right - 10.0f;
+    if (x + 190.0f < right)
+    {
+        m_ui.Combo(D2D1::RectF(right - 134.0f, y + 1.0f, right, y + 25.0f), theme.name, CMD_THEME_MENU, 0, L"테마");
+        m_ui.Label(L"테마", right - 168.0f, y + 2.0f, theme.muted);
+    }
+}
+
+void CMainWindow::DrawPanelTab(float& x, float top, const std::wstring& text, int command, int value, bool active)
+{
+    const Theme& theme = m_settings.GetTheme();
+    float width = m_canvas.MeasureText(text, FONT_UI, 12.0f) + 18.0f;
+    D2D1_RECT_F rect = D2D1::RectF(x, top, x + width, top + PANEL_TABS);
+    UINT32 color = theme.muted;
+
+    if (active)
+    {
+        m_canvas.FillRect(rect, theme.hoverBack);
+        m_canvas.FillRect(D2D1::RectF(rect.left, rect.bottom - 2.0f, rect.right, rect.bottom), theme.checkedEdge);
+        color = theme.text;
+    }
+    else if (m_ui.IsHot(rect))
+    {
+        m_canvas.FillRect(rect, theme.bar);
+        color = theme.text;
+    }
+    m_canvas.DrawText(text, rect, FONT_UI, 12.0f, TEXT_CENTER, color);
+    m_ui.AddHit(rect, command, value, true, std::wstring());
+    x += width;
+}
+
+void CMainWindow::DrawSide()
+{
+    static const wchar_t* const names[SIDE_TAB_COUNT] = { L"폴더", L"최근 비교" };
+
+    const Theme& theme = m_settings.GetTheme();
+    D2D1_RECT_F body = D2D1::RectF(m_sideRect.left, m_sideRect.top + PANEL_TITLE, m_sideRect.right, m_sideRect.bottom - PANEL_TABS);
+    float x = m_sideRect.left;
+
+    m_canvas.PushClip(m_sideRect);
+    m_canvas.FillRect(m_sideRect, theme.panel);
+    m_canvas.DrawText(names[m_sideTab], D2D1::RectF(m_sideRect.left + 9.0f, m_sideRect.top, m_sideRect.right - 30.0f, body.top), FONT_UI, 12.5f, TEXT_LEFT, theme.text);
+    m_ui.IconButton(D2D1::RectF(m_sideRect.right - 26.0f, m_sideRect.top + 2.0f, m_sideRect.right - 4.0f, m_sideRect.top + 24.0f), ICON_CLOSE, CMD_SHOW_SIDE, 0, L"닫기");
+
+    if (m_sideTab == SIDE_TAB_RECENT)
+    {
+        m_recentGrid.rows.clear();
+        for (const RecentItem& item : m_settings.recent)
+        {
+            GridRow row;
+            std::wstring left = GetFileName(item.left);
+            std::wstring right = GetFileName(item.right);
+            if (left != right)
+            {
+                left += L" / " + right;
+            }
+            row.cells.push_back(left);
+            m_recentGrid.rows.push_back(row);
+        }
+        m_recentGrid.selected = -1;
+        m_recentGrid.Draw(m_ui, body, CMD_RECENT);
     }
     else
     {
-        const CTextFile& a = m_document.GetFile(SIDE_LEFT);
-        const CTextFile& b = m_document.GetFile(SIDE_RIGHT);
+        DrawFolderTree(body);
+    }
 
-        // 글자는 같고 인코딩이나 줄바꿈만 다른 경우를 놓치지 않게 알린다
-        text = L"두 파일이 같습니다";
-        if (a.GetEncodingName() != b.GetEncodingName() || a.GetEndingName() != b.GetEndingName())
-        {
-            text = L"글자는 같고 인코딩 또는 줄바꿈 형식이 다릅니다";
-        }
-    }
-    if (ignored > 0)
+    m_canvas.DrawLine(m_sideRect.left, body.bottom + 0.5f, m_sideRect.right, body.bottom + 0.5f, theme.border, 1.0f);
+    for (int i = 0; i < SIDE_TAB_COUNT; ++i)
     {
-        text += L"     무시한 차이 " + std::to_wstring(ignored) + L"곳";
+        DrawPanelTab(x, body.bottom, names[i], CMD_SIDE_TAB, i, i == m_sideTab);
     }
-    text += L"     비교 " + std::to_wstring(m_compareTime) + L"ms";
-    return text;
+    m_canvas.PopClip();
+    m_canvas.DrawLine(m_sideRect.right - 0.5f, m_sideRect.top, m_sideRect.right - 0.5f, m_sideRect.bottom, theme.border, 1.0f);
 }
 
-std::wstring CMainWindow::GetFileDetail() const
+// 폴더 비교에서 다른 파일만 추려 트리로 보여 준다. 파일을 여러 개 고칠 때 목록으로 돌아가지 않아도 된다.
+void CMainWindow::DrawFolderTree(const D2D1_RECT_F& rect)
 {
-    std::wstring text;
+    const Theme& theme = m_settings.GetTheme();
+    CFolderPage* folder = GetFolderPage();
 
-    for (int i = SIDE_LEFT; i < SIDE_COUNT; ++i)
+    if (folder == nullptr)
     {
-        Side side = static_cast<Side>(i);
-        std::wstring name = L"왼쪽 ";
+        m_canvas.DrawText(L"폴더 비교를 열면 다른 파일이 여기에 나옵니다", D2D1::RectF(rect.left + 10.0f, rect.top + 6.0f, rect.right - 6.0f, rect.top + 30.0f), FONT_UI, 12.0f, TEXT_LEFT, theme.muted);
+        return;
+    }
 
-        if (!m_document.IsOpen(side))
+    const std::vector<FolderEntry>& entries = folder->GetEntries();
+    std::vector<bool> visible(entries.size(), false);
+    std::vector<bool> hidden(entries.size(), false);
+    std::wstring openLeft;
+    std::wstring openRight;
+    std::wstring left;
+    std::wstring right;
+    float y = rect.top - m_treeScroll;
+
+    folder->GetPaths(left, right);
+    if (GetPage() != nullptr)
+    {
+        GetPage()->GetPaths(openLeft, openRight);
+    }
+    for (size_t i = entries.size(); i > 0; --i)
+    {
+        const FolderEntry& entry = entries[i - 1];
+        if (!entry.isFolder && entry.state != FOLDER_SAME && entry.state != FOLDER_PENDING)
+        {
+            visible[i - 1] = true;
+        }
+        if (visible[i - 1] && entry.parent >= 0)
+        {
+            visible[entry.parent] = true;
+        }
+    }
+
+    m_canvas.PushClip(rect);
+    for (size_t i = 0; i < entries.size(); ++i)
+    {
+        const FolderEntry& entry = entries[i];
+        if (entry.parent >= 0)
+        {
+            hidden[i] = hidden[entry.parent] || m_closedFolders.count(entries[entry.parent].path) > 0;
+        }
+        if (!visible[i] || hidden[i])
         {
             continue;
         }
-        if (side == SIDE_RIGHT)
+
+        D2D1_RECT_F row = D2D1::RectF(rect.left, y, rect.right - 1.0f, y + TREE_ROW);
+        y += TREE_ROW;
+        if (row.bottom < rect.top || row.top > rect.bottom)
         {
-            name = L"     오른쪽 ";
+            continue;
         }
-        text += name;
-        if (m_view.GetCurrentLine(side) >= 0)
+
+        float x = rect.left + 4.0f + entry.depth * 14.0f;
+        std::wstring mark;
+        UINT32 markColor = theme.muted;
+        IconId icon = ICON_FILE;
+        bool isOpen = !entry.isFolder && (openLeft == left + L"\\" + entry.path || openRight == right + L"\\" + entry.path);
+
+        if (isOpen)
         {
-            text += std::to_wstring(m_view.GetCurrentLine(side) + 1) + L"줄  ";
+            m_canvas.FillRect(row, theme.selectBack);
         }
-        text += m_document.GetFile(side).GetEncodingName() + L"  " + m_document.GetFile(side).GetEndingName();
-        if (m_document.IsModified(side))
+        else if (m_ui.IsHot(row))
         {
-            text += L"  저장 안 됨";
+            m_canvas.FillRect(row, theme.hoverBack);
+        }
+        if (entry.isFolder)
+        {
+            IconId chevron = ICON_CHEVRON_DOWN;
+            if (m_closedFolders.count(entry.path) > 0)
+            {
+                chevron = ICON_CHEVRON_RIGHT;
+            }
+            icon = ICON_FOLDER;
+            m_ui.Icon(chevron, x, row.top + 3.0f, theme.muted);
+        }
+        else
+        {
+            // 상태를 글자 하나로 줄여 오른쪽 끝에 적는다
+            mark = L"M";
+            markColor = 0xC39A2B;
+            if (entry.state == FOLDER_LEFT_ONLY)
+            {
+                mark = L"-";
+                markColor = 0xD16D4A;
+            }
+            if (entry.state == FOLDER_RIGHT_ONLY)
+            {
+                mark = L"+";
+                markColor = theme.accent;
+            }
+            if (entry.state == FOLDER_ERROR)
+            {
+                mark = L"!";
+            }
+        }
+        m_ui.Icon(icon, x + 17.0f, row.top + 3.0f, theme.muted);
+        m_canvas.DrawText(entry.name, D2D1::RectF(x + 37.0f, row.top, row.right - 20.0f, row.bottom), FONT_UI, 12.5f, TEXT_LEFT, theme.text);
+        m_canvas.DrawText(mark, D2D1::RectF(row.right - 20.0f, row.top, row.right - 4.0f, row.bottom), FONT_UI, 12.0f, TEXT_CENTER, markColor);
+
+        row.top = std::max(row.top, rect.top);
+        row.bottom = std::min(row.bottom, rect.bottom);
+        m_ui.AddHit(row, CMD_SIDE_ITEM, static_cast<int>(i), true, std::wstring());
+    }
+    m_canvas.PopClip();
+    m_treeHeight = y + m_treeScroll - rect.top;
+}
+
+void CMainWindow::DrawTabs()
+{
+    const Theme& theme = m_settings.GetTheme();
+    float x = m_tabRect.left - m_tabScroll;
+    float activeLeft = 0.0f;
+    float activeRight = 0.0f;
+    float limit = m_tabRect.right - 30.0f;
+
+    m_canvas.FillRect(m_tabRect, theme.toolBack);
+    m_canvas.PushClip(D2D1::RectF(m_tabRect.left, m_tabRect.top, limit, m_tabRect.bottom));
+    for (size_t i = 0; i < m_pages.size(); ++i)
+    {
+        const CPage& page = *m_pages[i];
+        bool active = static_cast<int>(i) == m_active;
+        std::wstring title = page.GetTitle();
+        float width = std::min(240.0f, m_canvas.MeasureText(title, FONT_UI, 12.5f) + 58.0f);
+        D2D1_RECT_F rect = D2D1::RectF(x, m_tabRect.top, x + width, m_tabRect.bottom);
+        UINT32 color = theme.muted;
+
+        if (active)
+        {
+            m_canvas.FillRect(rect, theme.tabBack);
+            m_canvas.FillRect(D2D1::RectF(rect.left, rect.top, rect.right, rect.top + 2.0f), theme.checkedEdge);
+            color = theme.text;
+            activeLeft = x + m_tabScroll;
+            activeRight = activeLeft + width;
+        }
+        else if (m_ui.IsHot(rect))
+        {
+            m_canvas.FillRect(rect, theme.bar);
+        }
+        m_ui.Icon(page.GetIcon(), x + 8.0f, rect.top + 6.0f, color);
+        m_canvas.DrawText(title, D2D1::RectF(x + 28.0f, rect.top, rect.right - 26.0f, rect.bottom), FONT_UI, 12.5f, TEXT_LEFT, color);
+        m_ui.AddHit(rect, CMD_TAB, static_cast<int>(i), true, std::wstring());
+
+        // 저장하지 않은 탭은 닫기 단추 자리에 점을 보여 준다. 마우스를 올리면 닫기 단추로 바뀐다.
+        D2D1_RECT_F close = D2D1::RectF(rect.right - 24.0f, rect.top + 5.0f, rect.right - 5.0f, rect.top + 24.0f);
+        if (page.IsModified() && !m_ui.IsHot(rect))
+        {
+            m_canvas.FillRound(D2D1::RectF(close.left + 6.0f, close.top + 6.0f, close.left + 13.0f, close.top + 13.0f), 3.5f, color);
+        }
+        else if (active || m_ui.IsHot(rect))
+        {
+            m_ui.IconButton(close, ICON_CLOSE, CMD_TAB_CLOSE, static_cast<int>(i), L"닫기 (Ctrl+W)");
+        }
+        m_canvas.DrawLine(rect.right - 0.5f, rect.top, rect.right - 0.5f, rect.bottom, theme.border, 1.0f);
+        x += width;
+    }
+    m_canvas.PopClip();
+    m_canvas.DrawLine(m_tabRect.left, m_tabRect.bottom - 0.5f, m_tabRect.right, m_tabRect.bottom - 0.5f, theme.border, 1.0f);
+    m_ui.IconButton(D2D1::RectF(limit + 4.0f, m_tabRect.top + 3.0f, limit + 26.0f, m_tabRect.top + 25.0f), ICON_CHEVRON_DOWN, CMD_TAB_LIST, 0, L"열린 탭");
+
+    // 지금 탭이 가려져 있으면 다음 그림에서 보이도록 민다
+    float shown = limit - m_tabRect.left;
+    float wanted = m_tabScroll;
+    if (activeRight - m_tabRect.left > wanted + shown)
+    {
+        wanted = activeRight - m_tabRect.left - shown;
+    }
+    if (activeLeft - m_tabRect.left < wanted)
+    {
+        wanted = std::max(0.0f, activeLeft - m_tabRect.left);
+    }
+    if (std::abs(wanted - m_tabScroll) > 0.5f)
+    {
+        m_tabScroll = wanted;
+        Redraw();
+    }
+}
+
+void CMainWindow::DrawPathBar()
+{
+    const Theme& theme = m_settings.GetTheme();
+    float corner = std::min(theme.corner, 4.0f);
+
+    if (m_pathRect.bottom <= m_pathRect.top)
+    {
+        return;
+    }
+    m_canvas.FillRect(m_pathRect, theme.panel);
+    m_canvas.DrawLine(m_pathRect.left, m_pathRect.bottom - 0.5f, m_pathRect.right, m_pathRect.bottom - 0.5f, theme.border, 1.0f);
+    for (int side = SIDE_LEFT; side < SIDE_COUNT; ++side)
+    {
+        const D2D1_RECT_F& edit = m_editRects[side];
+        D2D1_RECT_F box = D2D1::RectF(edit.left - 28.0f, m_pathRect.top + 4.0f, edit.right + 26.0f, m_pathRect.bottom - 4.0f);
+        IconId icon = ICON_FILE;
+        UINT32 edge = theme.border;
+
+        if (GetPage() != nullptr && GetPage()->GetIcon() == ICON_FOLDER)
+        {
+            icon = ICON_FOLDER;
+        }
+        if (GetFocus() == m_edits[side])
+        {
+            edge = theme.checkedEdge;
+        }
+        m_canvas.FillRound(box, corner, theme.background);
+        m_canvas.FrameRound(box, corner, edge, 1.0f);
+        m_ui.Icon(icon, box.left + 6.0f, box.top + 4.0f, theme.muted);
+        m_ui.IconButton(D2D1::RectF(box.right - 22.0f, box.top + 2.0f, box.right - 2.0f, box.bottom - 2.0f), ICON_CHEVRON_DOWN, CMD_BROWSE, side, L"열기");
+    }
+
+    float middle = (m_pathRect.left + m_pathRect.right) / 2.0f;
+    m_ui.IconButton(D2D1::RectF(middle - 13.0f, m_pathRect.top + 4.0f, middle + 11.0f, m_pathRect.bottom - 4.0f), ICON_SWAP, CMD_SWAP, 0, L"좌우 바꾸기", IsEnabled(CMD_SWAP));
+}
+
+void CMainWindow::DrawDocumentStatus()
+{
+    const Theme& theme = m_settings.GetTheme();
+    CFilePage* file = GetFilePage();
+    float right = m_docRect.right - 10.0f;
+
+    m_canvas.FillRect(m_docRect, theme.panel);
+    m_canvas.DrawLine(m_docRect.left, m_docRect.top + 0.5f, m_docRect.right, m_docRect.top + 0.5f, theme.border, 1.0f);
+    if (GetPage() == nullptr)
+    {
+        return;
+    }
+    m_ui.Combo(D2D1::RectF(m_docRect.left + 6.0f, m_docRect.top + 2.0f, m_docRect.left + 76.0f, m_docRect.bottom - 2.0f), std::to_wstring(m_settings.zoom) + L" %", CMD_ZOOM_MENU, 0, L"확대 (Ctrl+휠)");
+    m_canvas.DrawText(GetPage()->GetIssueText(), D2D1::RectF(m_docRect.left + 88.0f, m_docRect.top, (m_docRect.left + m_docRect.right) / 2.0f, m_docRect.bottom), FONT_UI, 12.0f, TEXT_LEFT, theme.text);
+
+    // 인코딩은 눌러서 바꿀 수 있게 따로 놓는다
+    if (file != nullptr)
+    {
+        for (int side = SIDE_RIGHT; side >= SIDE_LEFT; --side)
+        {
+            const CTextFile& text = file->GetDocument().GetFile(static_cast<Side>(side));
+            std::wstring name = L"왼쪽 ";
+            if (!file->GetDocument().IsOpen(static_cast<Side>(side)))
+            {
+                continue;
+            }
+            if (side == SIDE_RIGHT)
+            {
+                name = L"오른쪽 ";
+            }
+            name += text.GetEncodingName() + L" " + text.GetEndingName();
+
+            float width = m_canvas.MeasureText(name, FONT_UI, 12.0f) + 14.0f;
+            D2D1_RECT_F rect = D2D1::RectF(right - width, m_docRect.top + 2.0f, right, m_docRect.bottom - 2.0f);
+            if (m_ui.IsHot(rect))
+            {
+                m_canvas.FillRound(rect, std::min(theme.corner, 4.0f), theme.hoverBack);
+            }
+            m_canvas.DrawText(name, rect, FONT_UI, 12.0f, TEXT_CENTER, theme.text);
+            m_ui.AddHit(rect, CMD_ENCODING, side, true, L"인코딩 바꾸기");
+            right -= width + 4.0f;
         }
     }
-    return text;
+
+    // 자리가 모자라면 위치 글은 그리지 않는다
+    std::wstring position = GetPage()->GetPositionText();
+    float width = m_canvas.MeasureText(position, FONT_UI, 12.0f);
+    if (right - width - 10.0f > (m_docRect.left + m_docRect.right) / 2.0f)
+    {
+        m_canvas.DrawText(position, D2D1::RectF(right - width - 10.0f, m_docRect.top, right, m_docRect.bottom), FONT_UI, 12.0f, TEXT_LEFT, theme.muted);
+    }
+}
+
+void CMainWindow::DrawBottom()
+{
+    static const wchar_t* const names[BOTTOM_COUNT] = { L"차이 목록", L"찾기 결과" };
+
+    const Theme& theme = m_settings.GetTheme();
+    CFilePage* file = GetFilePage();
+    float top = m_bottomRect.top;
+    float x = 0.0f;
+    D2D1_RECT_F body = D2D1::RectF(m_bottomRect.left, top + PANEL_TITLE, m_bottomRect.right, m_bottomRect.bottom - PANEL_TABS);
+
+    if (file == nullptr)
+    {
+        return;
+    }
+    m_canvas.FillRect(m_bottomRect, theme.panel);
+    m_canvas.DrawLine(0.0f, top + 0.5f, m_bottomRect.right, top + 0.5f, theme.border, 1.0f);
+    m_canvas.DrawText(names[m_bottomTab], D2D1::RectF(9.0f, top, 200.0f, body.top), FONT_UI, 12.5f, TEXT_LEFT, theme.text);
+    m_ui.IconButton(D2D1::RectF(m_bottomRect.right - 28.0f, top + 3.0f, m_bottomRect.right - 6.0f, top + 25.0f), ICON_CLOSE, CMD_SHOW_BOTTOM, 0, L"닫기");
+
+    if (m_bottomTab == BOTTOM_DIFF)
+    {
+        int current = file->GetView().GetCurrentHunk();
+        if (current != m_diffGrid.selected)
+        {
+            m_diffGrid.selected = current;
+            m_diffGrid.ShowSelected();
+        }
+        m_diffGrid.Draw(m_ui, body, CMD_BOTTOM_ITEM);
+    }
+    else
+    {
+        // 찾기 조건과 바꾸기를 한 줄에 놓는다
+        body.top += 6.0f;
+        float tool = 90.0f;
+        float y = top + 3.0f;
+        m_ui.ToolButton(tool, y, ICON_NONE, L"대소문자", CMD_FIND_OPTION, L"대소문자를 구분해 찾기", true, m_findOptions.matchCase);
+        m_ui.ToolButton(tool, y, ICON_NONE, L"단어", CMD_FIND_OPTION + 10000, L"단어 전체가 같은 것만 찾기", true, m_findOptions.wholeWord);
+        m_ui.ToolButton(tool, y, ICON_NONE, L"정규식", CMD_FIND_OPTION + 20000, L"정규식으로 찾기", true, m_findOptions.useRegex);
+
+        const D2D1_RECT_F& edit = m_editRects[EDIT_REPLACE];
+        D2D1_RECT_F box = D2D1::RectF(edit.left - 8.0f, top + 4.0f, edit.right + 6.0f, top + 28.0f);
+        m_ui.Label(L"바꿀 글자", box.left - 58.0f, top + 5.0f, theme.muted, 12.0f);
+        m_canvas.FillRound(box, std::min(theme.corner, 4.0f), theme.background);
+        m_canvas.FrameRound(box, std::min(theme.corner, 4.0f), theme.border, 1.0f);
+        tool = box.right + 6.0f;
+        m_ui.ToolButton(tool, y, ICON_NONE, L"바꾸기", CMD_REPLACE_ONE, L"하나 바꾸고 다음으로", IsEnabled(CMD_REPLACE_ONE));
+        m_ui.ToolButton(tool, y, ICON_NONE, L"모두 바꾸기", CMD_REPLACE_ALL, L"커서가 있는 쪽 파일에서 모두 바꾸기", IsEnabled(CMD_REPLACE_ALL));
+        m_ui.Label(std::to_wstring(file->GetHits().size()) + L"곳", tool + 10.0f, top + 5.0f, theme.muted, 12.0f);
+        m_findGrid.Draw(m_ui, body, CMD_BOTTOM_ITEM);
+    }
+
+    m_canvas.DrawLine(0.0f, body.bottom + 0.5f, m_bottomRect.right, body.bottom + 0.5f, theme.border, 1.0f);
+    for (int i = 0; i < BOTTOM_COUNT; ++i)
+    {
+        DrawPanelTab(x, body.bottom, names[i], CMD_BOTTOM_TAB, i, i == m_bottomTab);
+    }
 }
 
 void CMainWindow::DrawStatus()
 {
     const Theme& theme = m_settings.GetTheme();
-    D2D1_SIZE_F size = m_canvas.GetSize();
-    D2D1_RECT_F bar = D2D1::RectF(0.0f, size.height - STATUS_HEIGHT, size.width, size.height);
-    std::wstring left;
+    UINT32 back = theme.statusBack;
+    std::wstring left = m_message;
     std::wstring right;
 
-    if (m_screen == SCREEN_FOLDER)
+    if (GetPage() != nullptr)
     {
-        left = m_folderView.GetSummary();
-        if (m_folderCompare.IsRunning())
+        if (GetPage()->IsBusy())
         {
-            right = L"비교하고 있습니다";
-        }
-    }
-    else
-    {
-        left = GetFileStatus();
-        right = GetFileDetail();
-    }
-    if (m_settings.zoom != 100)
-    {
-        right += L"     " + std::to_wstring(m_settings.zoom) + L"%";
-    }
-
-    UINT32 back = theme.statusBack;
-    if (m_screen == SCREEN_FOLDER && m_folderCompare.IsRunning())
-    {
-        back = theme.busyBack;
-    }
-    m_canvas.FillRect(bar, back);
-    m_canvas.DrawLine(0.0f, bar.top + 0.5f, size.width, bar.top + 0.5f, theme.border, 1.0f);
-
-    // 왼쪽 글을 먼저 다 보여 주고, 오른쪽 글은 남은 자리만 쓴다. 자리가 모자라면 끝이 잘릴 뿐 겹치지 않는다.
-    float leftEnd = bar.left + 14.0f + m_canvas.MeasureText(left, FONT_UI, 12.0f);
-    float rightBegin = bar.right - 14.0f - m_canvas.MeasureText(right, FONT_UI, 12.0f);
-    if (rightBegin < leftEnd + 24.0f)
-    {
-        rightBegin = leftEnd + 24.0f;
-    }
-    m_canvas.DrawText(left, D2D1::RectF(bar.left + 14.0f, bar.top, bar.right - 14.0f, bar.bottom), FONT_UI, 12.0f, TEXT_LEFT, theme.statusText);
-    if (rightBegin < bar.right - 14.0f)
-    {
-        m_canvas.DrawText(right, D2D1::RectF(rightBegin, bar.top, bar.right - 14.0f, bar.bottom), FONT_UI, 12.0f, TEXT_LEFT, theme.statusText);
-    }
-}
-
-const CMainWindow::ToolButton* CMainWindow::FindButton(int command) const
-{
-    for (const ToolButton& button : m_buttons)
-    {
-        if (button.command == command)
-        {
-            return &button;
-        }
-    }
-    return nullptr;
-}
-
-void CMainWindow::OnMouseDown(float x, float y)
-{
-    for (const ToolButton& button : m_buttons)
-    {
-        if (x >= button.rect.left && x < button.rect.right && y >= button.rect.top && y < button.rect.bottom)
-        {
-            if (button.enabled)
+            back = theme.busyBack;
+            if (left.empty())
             {
-                OnCommand(button.command);
+                left = L"작업 중";
+            }
+        }
+        if (GetPage()->IsModified())
+        {
+            right = L"저장 안 됨";
+        }
+    }
+    if (left.empty())
+    {
+        left = L"준비";
+    }
+    m_canvas.FillRect(m_statusRect, back);
+    m_canvas.DrawLine(0.0f, m_statusRect.top + 0.5f, m_statusRect.right, m_statusRect.top + 0.5f, theme.border, 1.0f);
+    m_canvas.DrawText(left, D2D1::RectF(10.0f, m_statusRect.top, m_statusRect.right - 120.0f, m_statusRect.bottom), FONT_UI, 12.0f, TEXT_LEFT, theme.statusText);
+    m_canvas.DrawText(right, D2D1::RectF(m_statusRect.right - 110.0f, m_statusRect.top, m_statusRect.right - 12.0f, m_statusRect.bottom), FONT_UI, 12.0f, TEXT_RIGHT, theme.statusText);
+}
+
+// 열린 탭이 없을 때의 화면
+void CMainWindow::DrawEmpty()
+{
+    static const wchar_t* const names[] = { L"파일 비교", L"폴더 비교", L"3-way 병합", L"저장소 열기" };
+    static const int commands[] = { CMD_OPEN_FILES, CMD_OPEN_FOLDERS, CMD_OPEN_MERGE, CMD_OPEN_GIT };
+
+    const Theme& theme = m_settings.GetTheme();
+    float middle = (m_pageRect.left + m_pageRect.right) / 2.0f;
+    float top = m_pageRect.top + (m_pageRect.bottom - m_pageRect.top) * 0.32f;
+
+    m_canvas.FillRect(m_pageRect, theme.background);
+    m_canvas.DrawText(L"파일이나 폴더 두 개를 끌어 놓으십시오", D2D1::RectF(m_pageRect.left, top, m_pageRect.right, top + 28.0f), FONT_UI, 15.0f, TEXT_CENTER, theme.muted);
+    for (size_t i = 0; i < ARRAYSIZE(names); ++i)
+    {
+        float left = middle - 254.0f + i * 128.0f;
+        m_ui.TextButton(D2D1::RectF(left, top + 48.0f, left + 120.0f, top + 80.0f), names[i], commands[i], 0);
+    }
+}
+
+void CMainWindow::OnMouseDown(float x, float y, int clicks, bool shift)
+{
+    CPage* page = GetPage();
+
+    SetFocus(m_window);
+    SetCapture(m_window);
+    m_showTip = false;
+    m_drag = DRAG_NONE;
+
+    // 창 사이의 경계를 잡아 크기를 바꾼다
+    if (m_settings.showSide && std::abs(x - m_sideRect.right - SPLIT / 2.0f) < SPLIT && y > m_sideRect.top && y < m_sideRect.bottom)
+    {
+        m_drag = DRAG_SIDE_SPLIT;
+        return;
+    }
+    if (m_bottomRect.bottom > m_bottomRect.top && std::abs(y - m_bottomRect.top + SPLIT / 2.0f) < SPLIT)
+    {
+        m_drag = DRAG_BOTTOM_SPLIT;
+        return;
+    }
+    if (m_diffGrid.OnMouseDown(x, y) && m_bottomTab == BOTTOM_DIFF && IsInside(m_bottomRect, x, y))
+    {
+        m_drag = DRAG_GRID;
+        Redraw();
+        return;
+    }
+    if (m_findGrid.OnMouseDown(x, y) && m_bottomTab == BOTTOM_FIND && IsInside(m_bottomRect, x, y))
+    {
+        m_drag = DRAG_GRID;
+        Redraw();
+        return;
+    }
+
+    // 저장소와 병합 화면은 화면 안의 부품을 스스로 처리하기도 하므로 먼저 물어본다
+    const UiHit* found = m_ui.Find(x, y);
+    bool isRow = found != nullptr && (found->command == CMD_GIT_BRANCH_ROW || found->command == CMD_GIT_COMMIT_ROW || found->command == CMD_GIT_FILE_ROW);
+    if (found != nullptr && !isRow)
+    {
+        if (found->enabled)
+        {
+            // 명령을 처리하는 동안 다시 그려지면 목록이 바뀌므로 복사해 두고 쓴다
+            UiHit hit = *found;
+            ReleaseCapture();
+            OnHit(hit);
+            Refresh();
+        }
+        return;
+    }
+    if (page != nullptr && IsInside(m_pageRect, x, y) && page->OnMouseDown(x, y, clicks, shift))
+    {
+        // 두 번 눌러 다른 탭이 열렸으면 끌기를 이어가지 않는다
+        if (page == GetPage())
+        {
+            m_drag = DRAG_PAGE;
+        }
+        Refresh();
+    }
+}
+
+void CMainWindow::OnMouseMove(float x, float y, bool pressed)
+{
+    CPage* page = GetPage();
+    const UiHit* before = m_ui.GetHot();
+    D2D1_RECT_F oldRect = {};
+    D2D1_RECT_F newRect = {};
+
+    m_mouseX = x;
+    m_mouseY = y;
+    if (!m_tracking)
+    {
+        TRACKMOUSEEVENT track = { sizeof(track), TME_LEAVE, m_window, 0 };
+        TrackMouseEvent(&track);
+        m_tracking = true;
+    }
+
+    if (pressed)
+    {
+        switch (m_drag)
+        {
+        case DRAG_SIDE_SPLIT:
+            m_settings.sideWidth = x;
+            Refresh();
+            return;
+        case DRAG_BOTTOM_SPLIT:
+            m_settings.bottomHeight = m_statusRect.top - y;
+            Refresh();
+            return;
+        case DRAG_GRID:
+            m_diffGrid.OnMouseMove(y, true);
+            m_findGrid.OnMouseMove(y, true);
+            Redraw();
+            return;
+        case DRAG_PAGE:
+            if (page != nullptr && page->OnMouseMove(x, y, true))
+            {
+                Redraw();
             }
             return;
+        default:
+            break;
         }
     }
 
-    if (m_screen == SCREEN_FOLDER)
+    if (before != nullptr)
     {
-        if (m_folderView.OnMouseDown(x, y))
+        oldRect = before->rect;
+    }
+    m_ui.SetMouse(x, y);
+    const UiHit* after = m_ui.GetHot();
+    if (after != nullptr)
+    {
+        newRect = after->rect;
+    }
+    if (memcmp(&oldRect, &newRect, sizeof(oldRect)) != 0)
+    {
+        // 다른 부품으로 옮겨 갔다. 설명은 잠깐 머물러야 뜬다.
+        m_showTip = false;
+        KillTimer(m_window, TIMER_TIP);
+        if (after != nullptr && !after->tip.empty())
         {
-            SetCapture(m_window);
-            InvalidateRect(m_window, nullptr, FALSE);
+            SetTimer(m_window, TIMER_TIP, 600, nullptr);
         }
-        return;
+        Redraw();
     }
-
-    ViewAction action = m_view.OnMouseDown(x, y);
-    if (action == VIEW_ACTION_COPY_TO_LEFT)
+    if (page != nullptr && page->OnMouseMove(x, y, false))
     {
-        OnCommand(CMD_COPY_LEFT);
-        return;
-    }
-    if (action == VIEW_ACTION_COPY_TO_RIGHT)
-    {
-        OnCommand(CMD_COPY_RIGHT);
-        return;
-    }
-    if (action == VIEW_ACTION_REDRAW)
-    {
-        SetCapture(m_window);
-        Layout();
-        InvalidateRect(m_window, nullptr, FALSE);
+        Redraw();
     }
 }
 
-void CMainWindow::OnContextMenu(float x, float y)
+void CMainWindow::OnMouseUp()
 {
-    Side side = SIDE_LEFT;
-    POINT point = {};
-    UINT copy = MF_STRING;
-
-    if (m_screen == SCREEN_FOLDER || !m_view.SelectAt(x, y, side))
+    ReleaseCapture();
+    m_drag = DRAG_NONE;
+    m_diffGrid.OnMouseUp();
+    m_findGrid.OnMouseUp();
+    if (GetPage() != nullptr)
     {
+        GetPage()->OnMouseUp();
+    }
+}
+
+void CMainWindow::OnWheel(float x, float y, float notches, bool sideways, bool control)
+{
+    if (control)
+    {
+        int step = ZOOM_STEP;
+        if (notches < 0.0f)
+        {
+            step = -ZOOM_STEP;
+        }
+        SetZoom(m_settings.zoom + step);
         return;
     }
-    Layout();
-    InvalidateRect(m_window, nullptr, FALSE);
-    if (m_view.GetCurrentHunk() < 0)
+    if (IsInside(m_bottomRect, x, y))
     {
-        copy = MF_STRING | MF_GRAYED;
+        if (m_bottomTab == BOTTOM_DIFF)
+        {
+            m_diffGrid.Scroll(-notches * 3.0f);
+        }
+        else
+        {
+            m_findGrid.Scroll(-notches * 3.0f);
+        }
     }
-
-    HMENU menu = CreatePopupMenu();
-    AppendMenuW(menu, copy, CMD_COPY_RIGHT, L"이 묶음을 오른쪽으로 복사\tAlt+→");
-    AppendMenuW(menu, copy, CMD_COPY_LEFT, L"이 묶음을 왼쪽으로 복사\tAlt+←");
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, CMD_COPY_TEXT, L"줄 내용 복사");
-    GetCursorPos(&point);
-    int command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y, 0, m_window, nullptr);
-    DestroyMenu(menu);
-
-    if (command != CMD_COPY_TEXT)
+    else if (IsInside(m_sideRect, x, y))
     {
-        OnCommand(command);
-        return;
+        if (m_sideTab == SIDE_TAB_RECENT)
+        {
+            m_recentGrid.Scroll(-notches * 3.0f);
+        }
+        else
+        {
+            float shown = m_sideRect.bottom - m_sideRect.top - PANEL_TITLE - PANEL_TABS;
+            m_treeScroll = std::clamp(m_treeScroll - notches * TREE_ROW * 3.0f, 0.0f, std::max(0.0f, m_treeHeight - shown));
+        }
     }
-
-    std::wstring text = m_view.GetCurrentText(side);
-    HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, (text.size() + 1) * sizeof(wchar_t));
-    if (memory == nullptr)
+    else if (GetPage() != nullptr)
     {
-        return;
+        GetPage()->OnWheel(notches, sideways);
     }
-    memcpy(GlobalLock(memory), text.c_str(), (text.size() + 1) * sizeof(wchar_t));
-    GlobalUnlock(memory);
-    if (OpenClipboard(m_window))
-    {
-        EmptyClipboard();
-        SetClipboardData(CF_UNICODETEXT, memory);
-        CloseClipboard();
-    }
-    else
-    {
-        GlobalFree(memory);
-    }
+    Redraw();
 }
 
 void CMainWindow::OnKeyDown(WPARAM key)
 {
+    CPage* page = GetPage();
     bool control = GetKeyState(VK_CONTROL) < 0;
+    bool shift = GetKeyState(VK_SHIFT) < 0;
 
-    if (m_screen == SCREEN_FOLDER)
+    // 아래 키들은 입력 칸에서도 쓰이므로 전체 단축키로 두지 않고 화면에 있을 때만 받는다
+    if (control)
     {
-        switch (key)
+        static const struct
         {
-        case VK_UP:
-            m_folderView.MoveSelection(-1);
-            break;
-        case VK_DOWN:
-            m_folderView.MoveSelection(1);
-            break;
-        case VK_LEFT:
-            m_folderView.ToggleSelected(false);
-            break;
-        case VK_RIGHT:
-            m_folderView.ToggleSelected(true);
-            break;
-        case VK_PRIOR:
-            m_folderView.ScrollPage(-1);
-            break;
-        case VK_NEXT:
-            m_folderView.ScrollPage(1);
-            break;
-        case VK_RETURN:
-            OpenSelectedEntry();
-            break;
-        default:
-            return;
+            WPARAM key;
+            int command;
+        } keys[] = { { 'Z', CMD_UNDO }, { 'Y', CMD_REDO }, { 'X', CMD_CUT }, { 'C', CMD_COPY }, { 'V', CMD_PASTE }, { 'A', CMD_SELECT_ALL } };
+        for (const auto& item : keys)
+        {
+            if (item.key == key)
+            {
+                OnCommand(item.command, 0);
+                return;
+            }
         }
-        InvalidateRect(m_window, nullptr, FALSE);
-        return;
     }
-    if (key == VK_BACK || key == VK_ESCAPE)
+    if (page != nullptr && page->OnKey(key, control, shift))
     {
-        OnCommand(CMD_TO_FOLDER);
-        return;
+        SetTimer(m_window, TIMER_IDLE, 150, nullptr);
+        Refresh();
     }
+}
 
-    // 되돌리기는 경로 입력 칸에서도 쓰이는 키라서 전체 단축키가 아니라 여기서 받는다
-    if (control && key == 'Z')
-    {
-        OnCommand(CMD_UNDO);
-        return;
-    }
-    if (control && key == 'Y')
-    {
-        OnCommand(CMD_REDO);
-        return;
-    }
+// Alt+글자로 메뉴를 연다
+bool CMainWindow::OnMenuKey(WPARAM key)
+{
+    static const wchar_t letters[MENU_COUNT + 1] = L"FECVGTW";
 
-    switch (key)
+    for (int i = 0; i < MENU_COUNT; ++i)
     {
-    case VK_UP:
-        m_view.MoveCurrentRow(-1);
+        if (key == static_cast<WPARAM>(letters[i]))
+        {
+            float x = 36.0f + i * 58.0f;
+            OnCommand(ShowMenuBelow(BuildMenu(static_cast<MenuId>(i)), D2D1::RectF(x, 0.0f, x, MENU_HEIGHT - 4.0f)), 0);
+            return true;
+        }
+    }
+    return false;
+}
+
+void CMainWindow::AddMenuItem(HMENU menu, int command, const wchar_t* text) const
+{
+    UINT flags = MF_STRING;
+
+    if (command == CMD_NONE)
+    {
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        return;
+    }
+    if (!IsEnabled(command))
+    {
+        flags |= MF_GRAYED;
+    }
+    if (IsChecked(command))
+    {
+        flags |= MF_CHECKED;
+    }
+    AppendMenuW(menu, flags, command, text);
+}
+
+HMENU CMainWindow::BuildMenu(MenuId id) const
+{
+    HMENU menu = CreatePopupMenu();
+
+    switch (id)
+    {
+    case MENU_FILE:
+        AddMenuItem(menu, CMD_OPEN_FILES, L"파일 비교 열기...\tCtrl+O");
+        AddMenuItem(menu, CMD_OPEN_FOLDERS, L"폴더 비교 열기...\tCtrl+Shift+O");
+        AddMenuItem(menu, CMD_OPEN_MERGE, L"3-way 병합 열기...");
+        AddMenuItem(menu, CMD_OPEN_CLIPBOARD, L"클립보드와 비교");
+        AddMenuItem(menu, CMD_NONE, nullptr);
+        AddMenuItem(menu, CMD_SAVE, L"저장\tCtrl+S");
+        AddMenuItem(menu, CMD_SAVE_ALL, L"모두 저장\tCtrl+Shift+S");
+        AddMenuItem(menu, CMD_SAVE_AS_LEFT, L"왼쪽을 다른 이름으로 저장...");
+        AddMenuItem(menu, CMD_SAVE_AS_RIGHT, L"오른쪽을 다른 이름으로 저장...");
+        AddMenuItem(menu, CMD_REPORT, L"HTML 보고서 저장...");
+        if (!m_settings.recent.empty())
+        {
+            AddMenuItem(menu, CMD_NONE, nullptr);
+            for (size_t i = 0; i < m_settings.recent.size() && i < 8; ++i)
+            {
+                std::wstring text = GetFileName(m_settings.recent[i].left) + L" / " + GetFileName(m_settings.recent[i].right);
+                AppendMenuW(menu, MF_STRING, CMD_RECENT_FIRST + i, text.c_str());
+            }
+        }
+        AddMenuItem(menu, CMD_NONE, nullptr);
+        AddMenuItem(menu, CMD_CLOSE_TAB, L"탭 닫기\tCtrl+W");
+        AddMenuItem(menu, CMD_EXIT, L"끝내기\tAlt+F4");
         break;
-    case VK_DOWN:
-        m_view.MoveCurrentRow(1);
+    case MENU_EDIT:
+        AddMenuItem(menu, CMD_UNDO, L"되돌리기\tCtrl+Z");
+        AddMenuItem(menu, CMD_REDO, L"다시 하기\tCtrl+Y");
+        AddMenuItem(menu, CMD_NONE, nullptr);
+        AddMenuItem(menu, CMD_CUT, L"잘라내기\tCtrl+X");
+        AddMenuItem(menu, CMD_COPY, L"복사\tCtrl+C");
+        AddMenuItem(menu, CMD_PASTE, L"붙여넣기\tCtrl+V");
+        AddMenuItem(menu, CMD_SELECT_ALL, L"모두 고르기\tCtrl+A");
+        AddMenuItem(menu, CMD_NONE, nullptr);
+        AddMenuItem(menu, CMD_FIND, L"찾기\tCtrl+F");
+        AddMenuItem(menu, CMD_REPLACE, L"바꾸기\tCtrl+H");
+        AddMenuItem(menu, CMD_FIND_NEXT, L"다음 찾기\tF3");
+        AddMenuItem(menu, CMD_FIND_PREVIOUS, L"이전 찾기\tShift+F3");
+        AddMenuItem(menu, CMD_GOTO_LINE, L"줄로 이동...\tCtrl+G");
+        AddMenuItem(menu, CMD_NONE, nullptr);
+        AddMenuItem(menu, CMD_LOCK, L"편집 잠금\tCtrl+L");
         break;
-    case VK_LEFT:
-        m_view.ScrollSide(-40.0f);
+    case MENU_COMPARE:
+        AddMenuItem(menu, CMD_NEXT, L"다음 차이\tF8");
+        AddMenuItem(menu, CMD_PREVIOUS, L"이전 차이\tF7");
+        AddMenuItem(menu, CMD_NEXT_FILE, L"다음 다른 파일\tCtrl+F8");
+        AddMenuItem(menu, CMD_PREVIOUS_FILE, L"이전 다른 파일\tCtrl+F7");
+        AddMenuItem(menu, CMD_NONE, nullptr);
+        AddMenuItem(menu, CMD_COPY_RIGHT, L"오른쪽으로 복사\tAlt+→");
+        AddMenuItem(menu, CMD_COPY_LEFT, L"왼쪽으로 복사\tAlt+←");
+        AddMenuItem(menu, CMD_COPY_ROWS_RIGHT, L"고른 줄만 오른쪽으로 복사");
+        AddMenuItem(menu, CMD_COPY_ROWS_LEFT, L"고른 줄만 왼쪽으로 복사");
+        AddMenuItem(menu, CMD_COPY_ALL_RIGHT, L"모든 차이를 오른쪽으로 복사...");
+        AddMenuItem(menu, CMD_COPY_ALL_LEFT, L"모든 차이를 왼쪽으로 복사...");
+        AddMenuItem(menu, CMD_COPY_MINOR_RIGHT, L"무시한 차이만 오른쪽으로 복사");
+        AddMenuItem(menu, CMD_COPY_MINOR_LEFT, L"무시한 차이만 왼쪽으로 복사");
+        AddMenuItem(menu, CMD_NONE, nullptr);
+        AddMenuItem(menu, CMD_PIN_LINE, L"줄 직접 맞추기\tCtrl+M");
+        AddMenuItem(menu, CMD_CLEAR_PINS, L"줄 맞춤 모두 풀기");
+        AddMenuItem(menu, CMD_SWAP, L"좌우 바꾸기");
+        AddMenuItem(menu, CMD_RELOAD, L"다시 읽고 비교\tF5");
         break;
-    case VK_RIGHT:
-        m_view.ScrollSide(40.0f);
+    case MENU_VIEW:
+        AddMenuItem(menu, CMD_VIEW_ALL, L"전체 코드 보기\tCtrl+1");
+        AddMenuItem(menu, CMD_VIEW_DIFF, L"diff 코드만 보기\tCtrl+2");
+        AddMenuItem(menu, CMD_VIEW_CONTEXT, L"diff근처 코드 보기\tCtrl+3");
+        AddMenuItem(menu, CMD_NONE, nullptr);
+        AddMenuItem(menu, CMD_STYLE_NORMAL, L"일반 스타일");
+        AddMenuItem(menu, CMD_STYLE_RIBBON, L"연결 띠 스타일");
+        AddMenuItem(menu, CMD_NONE, nullptr);
+        AddMenuItem(menu, CMD_SHOW_SIDE, L"왼쪽 목록 창");
+        AddMenuItem(menu, CMD_SHOW_BOTTOM, L"아래 창");
+        AddMenuItem(menu, CMD_NONE, nullptr);
+        AddMenuItem(menu, CMD_ZOOM_IN, L"확대\tCtrl++");
+        AddMenuItem(menu, CMD_ZOOM_OUT, L"축소\tCtrl+-");
+        AddMenuItem(menu, CMD_ZOOM_RESET, L"원래 크기\tCtrl+0");
         break;
-    case VK_PRIOR:
-        m_view.ScrollPage(-1);
+    case MENU_GIT:
+        AddMenuItem(menu, CMD_OPEN_GIT, L"저장소 열기...");
+        AddMenuItem(menu, CMD_GIT_CLONE, L"저장소 복제...");
+        AddMenuItem(menu, CMD_GIT_SHARE, L"공유폴더에 원본 저장소 만들기...");
+        AddMenuItem(menu, CMD_GIT_IGNORE, L"Visual Studio용 .gitignore 만들기");
+        AddMenuItem(menu, CMD_NONE, nullptr);
+        AddMenuItem(menu, CMD_GIT_FETCH, L"가져오기");
+        AddMenuItem(menu, CMD_GIT_PULL, L"받기");
+        AddMenuItem(menu, CMD_GIT_PUSH, L"올리기");
+        AddMenuItem(menu, CMD_NONE, nullptr);
+        AddMenuItem(menu, CMD_GIT_NEW_BRANCH, L"새 브랜치...");
+        AddMenuItem(menu, CMD_GIT_SWITCH, L"고른 브랜치로 옮겨 가기");
+        AddMenuItem(menu, CMD_GIT_MERGE, L"고른 브랜치 합치기...");
         break;
-    case VK_NEXT:
-        m_view.ScrollPage(1);
-        break;
-    case VK_HOME:
-        m_view.ScrollToEnd(false);
-        break;
-    case VK_END:
-        m_view.ScrollToEnd(true);
+    case MENU_TOOL:
+        AddMenuItem(menu, CMD_SETTINGS, L"설정...");
+        AddMenuItem(menu, CMD_NONE, nullptr);
+        AddMenuItem(menu, CMD_ABOUT, L"AdvancedMerge 정보");
         break;
     default:
-        return;
+        AddMenuItem(menu, CMD_NEXT_TAB, L"다음 탭\tCtrl+Tab");
+        AddMenuItem(menu, CMD_PREVIOUS_TAB, L"이전 탭\tCtrl+Shift+Tab");
+        AddMenuItem(menu, CMD_CLOSE_OTHERS, L"다른 탭 모두 닫기");
+        break;
     }
-    Layout();
-    InvalidateRect(m_window, nullptr, FALSE);
+    return menu;
 }
 
-void CMainWindow::OnCommand(int command)
+void CMainWindow::ShowViewMenu(const D2D1_RECT_F& rect)
 {
-    if (command >= CMD_THEME_FIRST && command < CMD_THEME_FIRST + static_cast<int>(m_settings.themes.size()))
-    {
-        m_settings.themeIndex = command - CMD_THEME_FIRST;
-        ApplyTheme();
-        SaveSettings(m_settings);
-        return;
-    }
+    HMENU menu = CreatePopupMenu();
 
-    // 폴더 화면에서는 이전, 다음이 파일을 고르고, 파일을 고치는 명령은 듣지 않는다
-    if (m_screen == SCREEN_FOLDER)
-    {
-        switch (command)
-        {
-        case CMD_PREVIOUS:
-            m_folderView.SelectDifferent(-1);
-            InvalidateRect(m_window, nullptr, FALSE);
-            return;
-        case CMD_NEXT:
-            m_folderView.SelectDifferent(1);
-            InvalidateRect(m_window, nullptr, FALSE);
-            return;
-        case CMD_RELOAD:
-            StartFolderCompare();
-            return;
-        case CMD_SWAP:
-            std::swap(m_folders[SIDE_LEFT], m_folders[SIDE_RIGHT]);
-            UpdatePathBoxes();
-            StartFolderCompare();
-            return;
-        case CMD_VIEW_ALL:
-        case CMD_VIEW_DIFF:
-        case CMD_VIEW_CONTEXT:
-        case CMD_COPY_LEFT:
-        case CMD_COPY_RIGHT:
-        case CMD_UNDO:
-        case CMD_REDO:
-        case CMD_SAVE:
-            return;
-        }
-    }
-
-    switch (command)
-    {
-    case CMD_FILTER_ALL:
-        m_folderView.SetFilter(FOLDER_SHOW_ALL);
-        Refresh();
-        break;
-    case CMD_FILTER_DIFFERENT:
-        m_folderView.SetFilter(FOLDER_SHOW_DIFFERENT);
-        Refresh();
-        break;
-    case CMD_FILTER_ONE_SIDE:
-        m_folderView.SetFilter(FOLDER_SHOW_ONE_SIDE);
-        Refresh();
-        break;
-    case CMD_TO_FOLDER:
-        if (!m_folders[SIDE_LEFT].empty() && !m_folders[SIDE_RIGHT].empty() && ConfirmDiscard())
-        {
-            // 파일을 고쳤을 수 있으므로 돌아갈 때 다시 비교한다
-            ShowFolderScreen();
-            StartFolderCompare();
-        }
-        break;
-    case CMD_NEXT_FILE:
-        OpenNextFile(1);
-        break;
-    case CMD_PREVIOUS_FILE:
-        OpenNextFile(-1);
-        break;
-    case CMD_ZOOM_IN:
-        SetZoom(m_settings.zoom + ZOOM_STEP);
-        break;
-    case CMD_ZOOM_OUT:
-        SetZoom(m_settings.zoom - ZOOM_STEP);
-        break;
-    case CMD_ZOOM_RESET:
-        SetZoom(100);
-        break;
-    case CMD_VIEW_ALL:
-        m_settings.viewMode = VIEW_ALL;
-        Refresh();
-        break;
-    case CMD_VIEW_DIFF:
-        m_settings.viewMode = VIEW_DIFF_ONLY;
-        Refresh();
-        break;
-    case CMD_VIEW_CONTEXT:
-        m_settings.viewMode = VIEW_DIFF_CONTEXT;
-        Refresh();
-        break;
-    case CMD_PREVIOUS:
-        m_view.GoToPrevious();
-        Refresh();
-        break;
-    case CMD_NEXT:
-        m_view.GoToNext();
-        Refresh();
-        break;
-    case CMD_COPY_LEFT:
-        m_document.CopyHunk(m_view.GetCurrentHunk(), SIDE_RIGHT);
-        Refresh();
-        break;
-    case CMD_COPY_RIGHT:
-        m_document.CopyHunk(m_view.GetCurrentHunk(), SIDE_LEFT);
-        Refresh();
-        break;
-    case CMD_UNDO:
-        m_document.Undo();
-        Refresh();
-        break;
-    case CMD_REDO:
-        m_document.Redo();
-        Refresh();
-        break;
-    case CMD_STYLE_NORMAL:
-        m_settings.style = STYLE_NORMAL;
-        Refresh();
-        break;
-    case CMD_STYLE_RIBBON:
-        m_settings.style = STYLE_RIBBON;
-        Refresh();
-        break;
-    case CMD_RULE:
-        ShowRuleMenu();
-        break;
-    case CMD_THEME:
-        ShowThemeMenu();
-        break;
-    case CMD_SETTINGS:
-        if (ShowSettingsWindow(m_window, m_settings))
-        {
-            SaveSettings(m_settings);
-        }
-        Refresh();
-        break;
-    case CMD_SAVE:
-        SaveAll();
-        break;
-    case CMD_BROWSE_LEFT:
-        ShowBrowseMenu(SIDE_LEFT);
-        break;
-    case CMD_BROWSE_RIGHT:
-        ShowBrowseMenu(SIDE_RIGHT);
-        break;
-    case CMD_SWAP:
-        m_document.SwapSides();
-        UpdatePathBoxes();
-        Refresh();
-        break;
-    case CMD_RELOAD:
-        if (ConfirmDiscard())
-        {
-            Reload();
-        }
-        break;
-    }
+    AddMenuItem(menu, CMD_VIEW_ALL, L"전체 코드 보기\tCtrl+1");
+    AddMenuItem(menu, CMD_VIEW_DIFF, L"diff 코드만 보기\tCtrl+2");
+    AddMenuItem(menu, CMD_VIEW_CONTEXT, L"diff근처 코드 보기\tCtrl+3");
+    OnCommand(ShowMenuBelow(menu, rect), 0);
 }
 
-// 도구 단추 바로 아래에 메뉴를 띄우고 고른 번호를 돌려준다
-static int ShowMenuBelow(HWND window, HMENU menu, const D2D1_RECT_F& rect, float scale)
+void CMainWindow::ShowRuleMenu(const D2D1_RECT_F& rect)
 {
-    POINT point = { static_cast<LONG>(rect.left * scale), static_cast<LONG>((rect.bottom + 2.0f) * scale) };
+    HMENU menu = CreatePopupMenu();
 
-    ClientToScreen(window, &point);
-    int command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTALIGN, point.x, point.y, 0, window, nullptr);
-    DestroyMenu(menu);
-    return command;
+    AddMenuItem(menu, CMD_IGNORE_SPACE, L"공백 차이 무시");
+    AddMenuItem(menu, CMD_IGNORE_CASE, L"대소문자 차이 무시");
+    AddMenuItem(menu, CMD_IGNORE_COMMENT, L"주석 차이 무시");
+    AddMenuItem(menu, CMD_FIND_MOVES, L"옮겨진 줄 찾기");
+    AddMenuItem(menu, CMD_NONE, nullptr);
+    AddMenuItem(menu, CMD_SKIP_BUILD, L"폴더 비교에서 빌드 산출물과 .git 빼기");
+    OnCommand(ShowMenuBelow(menu, rect), 0);
 }
 
-void CMainWindow::ShowThemeMenu()
+void CMainWindow::ShowThemeMenu(const D2D1_RECT_F& rect)
 {
-    const ToolButton* button = FindButton(CMD_THEME);
     HMENU menu = CreatePopupMenu();
     int count = static_cast<int>(m_settings.themes.size());
 
@@ -1335,418 +2428,569 @@ void CMainWindow::ShowThemeMenu()
         AppendMenuW(menu, MF_STRING, CMD_THEME_FIRST + i, m_settings.themes[i].name.c_str());
     }
     CheckMenuRadioItem(menu, CMD_THEME_FIRST, CMD_THEME_FIRST + count - 1, CMD_THEME_FIRST + m_settings.themeIndex, MF_BYCOMMAND);
-    OnCommand(ShowMenuBelow(m_window, menu, button->rect, m_canvas.GetScale()));
+    OnCommand(ShowMenuBelow(menu, rect), 0);
 }
 
-static void AddCheckItem(HMENU menu, int command, const wchar_t* text, bool checked)
+void CMainWindow::ShowZoomMenu(const D2D1_RECT_F& rect)
 {
-    UINT flags = MF_STRING;
-
-    if (checked)
-    {
-        flags |= MF_CHECKED;
-    }
-    AppendMenuW(menu, flags, command, text);
-}
-
-void CMainWindow::ShowRuleMenu()
-{
-    const ToolButton* button = FindButton(CMD_RULE);
     HMENU menu = CreatePopupMenu();
-    DiffOptions options = m_settings.options;
 
-    AddCheckItem(menu, CMD_IGNORE_SPACE, L"공백 차이 무시", options.ignoreSpace);
-    AddCheckItem(menu, CMD_IGNORE_CASE, L"대소문자 차이 무시", options.ignoreCase);
-    AddCheckItem(menu, CMD_IGNORE_COMMENT, L"주석 차이 무시", options.ignoreComment);
+    for (int zoom : { 80, 90, 100, 110, 125, 150, 175, 200 })
+    {
+        AppendMenuW(menu, MF_STRING, zoom, (std::to_wstring(zoom) + L" %").c_str());
+    }
+    int choice = ShowMenuBelow(menu, rect);
+    if (choice > 0)
+    {
+        SetZoom(choice);
+    }
+}
 
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AddCheckItem(menu, CMD_SKIP_BUILD, L"폴더 비교에서 빌드 산출물과 .git 제외", m_settings.skipBuildFiles);
+void CMainWindow::ShowBrowseMenu(int side, const D2D1_RECT_F& rect)
+{
+    const int RECENT = 10;
+    HMENU menu = CreatePopupMenu();
+    std::vector<std::wstring> recent;
 
-    int command = ShowMenuBelow(m_window, menu, button->rect, m_canvas.GetScale());
+    AppendMenuW(menu, MF_STRING, 1, L"파일...");
+    AppendMenuW(menu, MF_STRING, 2, L"폴더...");
+    for (const RecentItem& item : m_settings.recent)
+    {
+        std::wstring path = item.left;
+        if (side == SIDE_RIGHT)
+        {
+            path = item.right;
+        }
+        if (std::find(recent.begin(), recent.end(), path) == recent.end())
+        {
+            recent.push_back(path);
+        }
+    }
+    if (!recent.empty())
+    {
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    }
+    for (size_t i = 0; i < recent.size(); ++i)
+    {
+        AppendMenuW(menu, MF_STRING, RECENT + i, recent[i].c_str());
+    }
+
+    int choice = ShowMenuBelow(menu, rect);
+    std::wstring path;
+    if (choice == 1)
+    {
+        path = AskOpenFile(m_window, L"비교할 파일");
+    }
+    if (choice == 2)
+    {
+        path = AskFolder(m_window, L"비교할 폴더");
+    }
+    if (choice >= RECENT)
+    {
+        path = recent[choice - RECENT];
+    }
+    OpenPath(static_cast<Side>(side), path);
+}
+
+void CMainWindow::ShowTabList(const D2D1_RECT_F& rect)
+{
+    HMENU menu = CreatePopupMenu();
+
+    for (size_t i = 0; i < m_pages.size(); ++i)
+    {
+        UINT flags = MF_STRING;
+        if (static_cast<int>(i) == m_active)
+        {
+            flags |= MF_CHECKED;
+        }
+        AppendMenuW(menu, flags, i + 1, m_pages[i]->GetTitle().c_str());
+    }
+    int choice = ShowMenuBelow(menu, rect);
+    if (choice > 0)
+    {
+        SelectPage(choice - 1);
+    }
+}
+
+void CMainWindow::SetZoom(int zoom)
+{
+    float before = m_settings.GetLineHeight();
+
+    m_settings.zoom = std::clamp(zoom, MIN_ZOOM, MAX_ZOOM);
+    for (const std::unique_ptr<CPage>& page : m_pages)
+    {
+        CFilePage* file = dynamic_cast<CFilePage*>(page.get());
+        if (file != nullptr)
+        {
+            file->GetView().OnZoom(m_settings.GetLineHeight() / before);
+        }
+    }
+    Refresh();
+}
+
+void CMainWindow::ToggleRule(int command)
+{
+    DiffOptions& options = m_settings.options;
+
+    switch (command)
+    {
+    case CMD_IGNORE_SPACE:
+        options.ignoreSpace = !options.ignoreSpace;
+        break;
+    case CMD_IGNORE_CASE:
+        options.ignoreCase = !options.ignoreCase;
+        break;
+    case CMD_IGNORE_COMMENT:
+        options.ignoreComment = !options.ignoreComment;
+        break;
+    case CMD_FIND_MOVES:
+        options.findMoves = !options.findMoves;
+        break;
+    default:
+        m_settings.skipBuildFiles = !m_settings.skipBuildFiles;
+        break;
+    }
+    SaveSettings(m_settings);
+    for (const std::unique_ptr<CPage>& page : m_pages)
+    {
+        page->OnSettings();
+    }
+    m_gridRevision = -1;
+    Refresh();
+}
+
+void CMainWindow::OpenNextFile(int direction)
+{
+    CFolderPage* folder = GetFolderPage();
+
+    if (folder == nullptr)
+    {
+        SetMessage(L"폴더 비교를 열었을 때 쓸 수 있습니다");
+        return;
+    }
+    folder->OpenNext(direction);
+}
+
+bool CMainWindow::IsEnabled(int command) const
+{
+    if (GetPage() != nullptr && GetPage()->IsEnabled(command))
+    {
+        return true;
+    }
+    switch (command)
+    {
+    case CMD_OPEN_FILES:
+    case CMD_OPEN_FOLDERS:
+    case CMD_OPEN_MERGE:
+    case CMD_OPEN_GIT:
+    case CMD_OPEN_CLIPBOARD:
+    case CMD_GIT_CLONE:
+    case CMD_EXIT:
+    case CMD_LOCK:
+    case CMD_SETTINGS:
+    case CMD_ABOUT:
+    case CMD_VIEW_ALL:
+    case CMD_VIEW_DIFF:
+    case CMD_VIEW_CONTEXT:
+    case CMD_STYLE_NORMAL:
+    case CMD_STYLE_RIBBON:
+    case CMD_ZOOM_IN:
+    case CMD_ZOOM_OUT:
+    case CMD_ZOOM_RESET:
+    case CMD_SHOW_SIDE:
+    case CMD_SHOW_BOTTOM:
+    case CMD_IGNORE_SPACE:
+    case CMD_IGNORE_CASE:
+    case CMD_IGNORE_COMMENT:
+    case CMD_FIND_MOVES:
+    case CMD_SKIP_BUILD:
+        return true;
+    case CMD_SAVE_ALL:
+        for (const std::unique_ptr<CPage>& page : m_pages)
+        {
+            if (page->IsModified())
+            {
+                return true;
+            }
+        }
+        return false;
+    case CMD_FIND:
+    case CMD_REPLACE:
+        return GetFilePage() != nullptr;
+    case CMD_NEXT_FILE:
+    case CMD_PREVIOUS_FILE:
+        return GetFolderPage() != nullptr;
+    case CMD_CLOSE_TAB:
+        return GetPage() != nullptr;
+    case CMD_NEXT_TAB:
+    case CMD_PREVIOUS_TAB:
+    case CMD_CLOSE_OTHERS:
+        return m_pages.size() > 1;
+    default:
+        return false;
+    }
+}
+
+bool CMainWindow::IsChecked(int command) const
+{
+    const DiffOptions& options = m_settings.options;
+
+    switch (command)
+    {
+    case CMD_LOCK:
+        return m_settings.editLock;
+    case CMD_VIEW_ALL:
+        return m_settings.viewMode == VIEW_ALL;
+    case CMD_VIEW_DIFF:
+        return m_settings.viewMode == VIEW_DIFF_ONLY;
+    case CMD_VIEW_CONTEXT:
+        return m_settings.viewMode == VIEW_DIFF_CONTEXT;
+    case CMD_STYLE_NORMAL:
+        return m_settings.style == STYLE_NORMAL;
+    case CMD_STYLE_RIBBON:
+        return m_settings.style == STYLE_RIBBON;
+    case CMD_SHOW_SIDE:
+        return m_settings.showSide;
+    case CMD_SHOW_BOTTOM:
+        return m_settings.showBottom;
+    case CMD_IGNORE_SPACE:
+        return options.ignoreSpace;
+    case CMD_IGNORE_CASE:
+        return options.ignoreCase;
+    case CMD_IGNORE_COMMENT:
+        return options.ignoreComment;
+    case CMD_FIND_MOVES:
+        return options.findMoves;
+    case CMD_SKIP_BUILD:
+        return m_settings.skipBuildFiles;
+    default:
+        return false;
+    }
+}
+
+// 자리를 알아야 하는 부품(메뉴가 펼쳐지는 것)을 처리하고 나머지는 명령으로 넘긴다
+void CMainWindow::OnHit(const UiHit& hit)
+{
+    switch (hit.command)
+    {
+    case CMD_MENU:
+        OnCommand(ShowMenuBelow(BuildMenu(static_cast<MenuId>(hit.value)), hit.rect), 0);
+        return;
+    case CMD_VIEW_MENU:
+        ShowViewMenu(hit.rect);
+        return;
+    case CMD_RULE_MENU:
+        ShowRuleMenu(hit.rect);
+        return;
+    case CMD_THEME_MENU:
+        ShowThemeMenu(hit.rect);
+        return;
+    case CMD_ZOOM_MENU:
+        ShowZoomMenu(hit.rect);
+        return;
+    case CMD_BROWSE:
+        ShowBrowseMenu(hit.value, hit.rect);
+        return;
+    case CMD_TAB_LIST:
+        ShowTabList(hit.rect);
+        return;
+    case CMD_TAB:
+        SelectPage(hit.value);
+        return;
+    case CMD_TAB_CLOSE:
+        ClosePage(hit.value);
+        return;
+    case CMD_SIDE_TAB:
+        m_sideTab = hit.value;
+        return;
+    case CMD_BOTTOM_TAB:
+        m_bottomTab = hit.value;
+        return;
+    case CMD_RECENT:
+        OnCommand(CMD_RECENT_FIRST + hit.value, 0);
+        return;
+    case CMD_FIND_OPTION:
+        m_findOptions.matchCase = !m_findOptions.matchCase;
+        UpdateFind();
+        return;
+    case CMD_FIND_OPTION + 10000:
+        m_findOptions.wholeWord = !m_findOptions.wholeWord;
+        UpdateFind();
+        return;
+    case CMD_FIND_OPTION + 20000:
+        m_findOptions.useRegex = !m_findOptions.useRegex;
+        UpdateFind();
+        return;
+    case CMD_SIDE_ITEM:
+    {
+        CFolderPage* folder = GetFolderPage();
+        if (folder == nullptr || hit.value >= static_cast<int>(folder->GetEntries().size()))
+        {
+            return;
+        }
+        const FolderEntry entry = folder->GetEntries()[hit.value];
+        if (!entry.isFolder)
+        {
+            folder->OpenEntry(entry.path);
+        }
+        else if (m_closedFolders.erase(entry.path) == 0)
+        {
+            m_closedFolders.insert(entry.path);
+        }
+        return;
+    }
+    case CMD_BOTTOM_ITEM:
+        if (GetFilePage() == nullptr)
+        {
+            return;
+        }
+        if (m_bottomTab == BOTTOM_DIFF)
+        {
+            GetFilePage()->GetView().GoToHunk(hit.value);
+        }
+        else
+        {
+            m_findGrid.selected = hit.value;
+            GetFilePage()->GoToHit(hit.value);
+        }
+        return;
+    default:
+        OnCommand(hit.command, hit.value);
+        return;
+    }
+}
+
+void CMainWindow::OnCommand(int command, int value)
+{
     if (command == CMD_NONE)
     {
         return;
     }
-    if (command == CMD_SKIP_BUILD)
+    if (command >= CMD_RECENT_FIRST && command < CMD_RECENT_FIRST + static_cast<int>(m_settings.recent.size()))
     {
-        m_settings.skipBuildFiles = !m_settings.skipBuildFiles;
+        RecentItem item = m_settings.recent[command - CMD_RECENT_FIRST];
+        OpenPair(item.left, item.right);
+        return;
+    }
+    if (command >= CMD_THEME_FIRST && command < CMD_THEME_FIRST + static_cast<int>(m_settings.themes.size()))
+    {
+        m_settings.themeIndex = command - CMD_THEME_FIRST;
         SaveSettings(m_settings);
-        if (m_screen == SCREEN_FOLDER)
+        ApplyTheme();
+        return;
+    }
+
+    switch (command)
+    {
+    case CMD_OPEN_FILES:
+    {
+        std::wstring left = AskOpenFile(m_window, L"왼쪽 파일");
+        if (!left.empty())
         {
-            StartFolderCompare();
-        }
-        return;
-    }
-    if (command == CMD_IGNORE_SPACE)
-    {
-        options.ignoreSpace = !options.ignoreSpace;
-    }
-    if (command == CMD_IGNORE_CASE)
-    {
-        options.ignoreCase = !options.ignoreCase;
-    }
-    if (command == CMD_IGNORE_COMMENT)
-    {
-        options.ignoreComment = !options.ignoreComment;
-    }
-
-    m_settings.options = options;
-    m_document.SetOptions(options);
-    SaveSettings(m_settings);
-    Refresh();
-}
-
-void CMainWindow::ShowError(const std::wstring& text)
-{
-    MessageBoxW(m_window, text.c_str(), APP_NAME, MB_ICONWARNING);
-}
-
-bool CMainWindow::OpenSide(Side side, const std::wstring& path)
-{
-    if (path.empty())
-    {
-        return false;
-    }
-
-    // 경로 창에 상대 경로를 넣어도 나중에 같은 곳을 가리키도록 전체 경로로 바꿔 둔다
-    std::wstring full(32768, L'\0');
-    DWORD length = GetFullPathNameW(path.c_str(), static_cast<DWORD>(full.size()), &full[0], nullptr);
-    full.resize(length);
-
-    if (IsFolder(full))
-    {
-        if (!ConfirmDiscard())
-        {
-            return false;
-        }
-        OpenFolder(side, full);
-        return true;
-    }
-    return OpenFile(side, full);
-}
-
-void CMainWindow::OpenFolder(Side side, const std::wstring& path)
-{
-    std::wstring folder = path;
-
-    // 끝의 구분 기호를 떼되 C:\ 같은 드라이브 이름은 남겨 둔다
-    while (folder.size() > 3 && (folder.back() == L'\\' || folder.back() == L'/'))
-    {
-        folder.pop_back();
-    }
-    m_folders[side] = folder;
-    m_folderView.Reset();
-    ShowFolderScreen();
-    StartFolderCompare();
-}
-
-void CMainWindow::ShowFolderScreen()
-{
-    // 저장하지 않겠다고 답한 변경이 남아 있으면 창을 닫을 때 또 묻게 되므로 원래 내용으로 돌려놓는다
-    if (m_document.IsModified(SIDE_LEFT) || m_document.IsModified(SIDE_RIGHT))
-    {
-        Reload();
-    }
-
-    m_screen = SCREEN_FOLDER;
-    m_view.OnMouseLeave();
-    UpdatePathBoxes();
-    Refresh();
-}
-
-void CMainWindow::StartFolderCompare()
-{
-    if (m_folders[SIDE_LEFT].empty() || m_folders[SIDE_RIGHT].empty())
-    {
-        return;
-    }
-    m_folderCompare.Start(m_folders[SIDE_LEFT], m_folders[SIDE_RIGHT], m_settings.skipBuildFiles, m_window, WM_FOLDER_RESULT);
-    InvalidateRect(m_window, nullptr, FALSE);
-}
-
-void CMainWindow::OpenSelectedEntry()
-{
-    const FolderEntry* selected = m_folderView.GetSelected();
-    if (selected == nullptr)
-    {
-        return;
-    }
-    if (selected->isFolder)
-    {
-        m_folderView.FlipSelected();
-        InvalidateRect(m_window, nullptr, FALSE);
-        return;
-    }
-
-    // 파일을 여는 동안 목록이 새로 만들어질 수 있으므로 복사해 두고 쓴다
-    FolderEntry entry = *selected;
-    m_document.Close(SIDE_LEFT);
-    m_document.Close(SIDE_RIGHT);
-    m_screen = SCREEN_FILE;
-    for (int i = SIDE_LEFT; i < SIDE_COUNT; ++i)
-    {
-        if (entry.exists[i])
-        {
-            OpenFile(static_cast<Side>(i), m_folders[i] + L"\\" + entry.path);
-        }
-    }
-    UpdatePathBoxes();
-    Refresh();
-}
-
-// 파일 비교 화면에서 폴더 목록의 다음 다른 파일로 바로 넘어간다
-void CMainWindow::OpenNextFile(int direction)
-{
-    if (m_folders[SIDE_LEFT].empty() || m_folders[SIDE_RIGHT].empty() || !ConfirmDiscard())
-    {
-        return;
-    }
-    if (m_folderView.SelectDifferent(direction))
-    {
-        OpenSelectedEntry();
-    }
-}
-
-bool CMainWindow::OpenFile(Side side, const std::wstring& path)
-{
-    std::wstring error;
-
-    if (m_document.IsModified(side) && !ConfirmDiscard())
-    {
-        return false;
-    }
-
-    DWORD begin = GetTickCount();
-    if (!m_document.Open(side, path, error))
-    {
-        ShowError(error);
-        return false;
-    }
-    m_compareTime = static_cast<int>(GetTickCount() - begin);
-    m_screen = SCREEN_FILE;
-    UpdatePathBoxes();
-    m_view.ResetPosition();
-    Refresh();
-    return true;
-}
-
-void CMainWindow::OpenFiles(const std::wstring& left, const std::wstring& right)
-{
-    std::wstring paths[SIDE_COUNT] = { left, right };
-
-    // 한쪽만 폴더면 그 안에서 같은 이름의 파일을 찾는다
-    if (IsFolder(left) && !right.empty() && !IsFolder(right))
-    {
-        paths[SIDE_LEFT] = left + L"\\" + GetFileName(right);
-    }
-    if (IsFolder(right) && !left.empty() && !IsFolder(left))
-    {
-        paths[SIDE_RIGHT] = right + L"\\" + GetFileName(left);
-    }
-    OpenSide(SIDE_LEFT, paths[SIDE_LEFT]);
-    OpenSide(SIDE_RIGHT, paths[SIDE_RIGHT]);
-}
-
-void CMainWindow::ShowBrowseMenu(Side side)
-{
-    int buttonId = CMD_BROWSE_LEFT;
-    if (side == SIDE_RIGHT)
-    {
-        buttonId = CMD_BROWSE_RIGHT;
-    }
-
-    HMENU menu = CreatePopupMenu();
-    AppendMenuW(menu, MF_STRING, CMD_OPEN_FILE, L"파일...");
-    AppendMenuW(menu, MF_STRING, CMD_OPEN_FOLDER, L"폴더...");
-
-    int command = ShowMenuBelow(m_window, menu, FindButton(buttonId)->rect, m_canvas.GetScale());
-    if (command == CMD_OPEN_FILE)
-    {
-        BrowseFile(side);
-    }
-    if (command == CMD_OPEN_FOLDER)
-    {
-        BrowseFolder(side);
-    }
-}
-
-void CMainWindow::BrowseFolder(Side side)
-{
-    ComRef<IFileOpenDialog> dialog;
-    ComRef<IShellItem> item;
-    DWORD options = 0;
-    PWSTR path = nullptr;
-
-    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(dialog.Put()))))
-    {
-        return;
-    }
-    dialog->GetOptions(&options);
-    dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
-    if (FAILED(dialog->Show(m_window)) || FAILED(dialog->GetResult(item.Put())))
-    {
-        return;
-    }
-    if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)))
-    {
-        std::wstring folder = path;
-        CoTaskMemFree(path);
-        OpenSide(side, folder);
-    }
-}
-
-void CMainWindow::BrowseFile(Side side)
-{
-    std::wstring path(32768, L'\0');
-    OPENFILENAMEW dialog = {};
-
-    dialog.lStructSize = sizeof(dialog);
-    dialog.hwndOwner = m_window;
-    dialog.lpstrFilter = L"모든 파일\0*.*\0C/C++ 파일\0*.c;*.cpp;*.h;*.hpp;*.inl;*.rc\0";
-    dialog.lpstrFile = &path[0];
-    dialog.nMaxFile = static_cast<DWORD>(path.size());
-    dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
-    if (GetOpenFileNameW(&dialog))
-    {
-        path.resize(wcslen(path.c_str()));
-        OpenSide(side, path);
-    }
-}
-
-// 파일 하나를 놓으면 놓은 쪽에, 둘을 놓으면 왼쪽과 오른쪽에 차례로 연다
-void CMainWindow::OnDropFiles(HDROP drop)
-{
-    UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
-    std::vector<std::wstring> paths;
-    POINT point = {};
-
-    DragQueryPoint(drop, &point);
-    for (UINT i = 0; i < count && i < 2; ++i)
-    {
-        std::wstring path(DragQueryFileW(drop, i, nullptr, 0) + 1, L'\0');
-        DragQueryFileW(drop, i, &path[0], static_cast<UINT>(path.size()));
-        path.resize(wcslen(path.c_str()));
-        paths.push_back(path);
-    }
-    DragFinish(drop);
-
-    if (paths.size() == 2)
-    {
-        OpenFiles(paths[0], paths[1]);
-        return;
-    }
-    if (paths.size() == 1)
-    {
-        Side side = SIDE_LEFT;
-        if (point.x / m_canvas.GetScale() > m_canvas.GetSize().width / 2.0f)
-        {
-            side = SIDE_RIGHT;
-        }
-        OpenSide(side, paths[0]);
-    }
-}
-
-void CMainWindow::Reload()
-{
-    std::wstring error;
-
-    if (!m_document.Reload(error))
-    {
-        ShowError(error);
-    }
-    Refresh();
-}
-
-bool CMainWindow::SaveAll()
-{
-    for (int i = SIDE_LEFT; i < SIDE_COUNT; ++i)
-    {
-        Side side = static_cast<Side>(i);
-        const std::wstring& path = m_document.GetFile(side).GetPath();
-        int badLine = 0;
-
-        if (!m_document.IsModified(side))
-        {
-            continue;
-        }
-        if (m_document.GetFile(side).IsChangedOnDisk())
-        {
-            std::wstring text = L"다른 프로그램이 이 파일을 바꿨습니다. 덮어쓰시겠습니까?\n" + path;
-            if (MessageBoxW(m_window, text.c_str(), APP_NAME, MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
+            std::wstring right = AskOpenFile(m_window, L"오른쪽 파일");
+            if (!right.empty())
             {
-                return false;
+                OpenPair(left, right);
             }
         }
-
-        SaveResult result = m_document.Save(side, badLine);
-        if (result == SAVE_CANNOT_ENCODE)
+        return;
+    }
+    case CMD_OPEN_FOLDERS:
+    {
+        std::wstring left = AskFolder(m_window, L"왼쪽 폴더");
+        if (!left.empty())
         {
-            ShowError(std::to_wstring(badLine + 1) + L"번째 줄에 " + m_document.GetFile(side).GetEncodingName() + L"로 저장할 수 없는 글자가 있습니다.\n파일은 바뀌지 않았습니다.\n" + path);
-            return false;
+            std::wstring right = AskFolder(m_window, L"오른쪽 폴더");
+            if (!right.empty())
+            {
+                OpenPair(left, right);
+            }
         }
-        if (result == SAVE_WRITE_FAILED)
+        return;
+    }
+    case CMD_OPEN_MERGE:
+    {
+        std::wstring base = AskOpenFile(m_window, L"갈라지기 전의 원본 파일");
+        std::wstring left;
+        std::wstring right;
+        if (!base.empty())
         {
-            ShowError(L"저장하지 못했습니다. 읽기 전용이거나 다른 프로그램이 쓰고 있는지 확인해 주십시오.\n" + path);
-            return false;
+            left = AskOpenFile(m_window, L"왼쪽 파일 (내가 고친 것)");
         }
+        if (!left.empty())
+        {
+            right = AskOpenFile(m_window, L"오른쪽 파일 (상대가 고친 것)");
+        }
+        if (!right.empty())
+        {
+            OpenMerge(left, base, right, std::wstring());
+        }
+        return;
+    }
+    case CMD_OPEN_GIT:
+    {
+        std::wstring folder = AskFolder(m_window, L"저장소 폴더");
+        if (!folder.empty())
+        {
+            OpenGit(folder);
+        }
+        return;
+    }
+    case CMD_GIT_CLONE:
+    {
+        std::wstring folder = CloneRepository(*this);
+        if (!folder.empty())
+        {
+            OpenGit(folder);
+        }
+        return;
+    }
+    case CMD_OPEN_CLIPBOARD:
+        OpenClipboard();
+        return;
+    case CMD_SAVE_ALL:
+    {
+        int active = m_active;
+        for (int i = 0; i < static_cast<int>(m_pages.size()); ++i)
+        {
+            if (m_pages[i]->IsModified())
+            {
+                SelectPage(i);
+                m_pages[i]->OnCommand(CMD_SAVE, 0);
+            }
+        }
+        SelectPage(active);
+        return;
+    }
+    case CMD_CLOSE_TAB:
+        ClosePage(m_active);
+        return;
+    case CMD_CLOSE_OTHERS:
+    {
+        CPage* keep = GetPage();
+        for (int i = static_cast<int>(m_pages.size()) - 1; i >= 0; --i)
+        {
+            if (m_pages[i].get() != keep && !ClosePage(i))
+            {
+                break;
+            }
+        }
+        for (size_t i = 0; i < m_pages.size(); ++i)
+        {
+            if (m_pages[i].get() == keep)
+            {
+                SelectPage(static_cast<int>(i));
+            }
+        }
+        return;
+    }
+    case CMD_NEXT_TAB:
+    case CMD_PREVIOUS_TAB:
+        if (!m_pages.empty())
+        {
+            int count = static_cast<int>(m_pages.size());
+            int step = 1;
+            if (command == CMD_PREVIOUS_TAB)
+            {
+                step = count - 1;
+            }
+            SelectPage((m_active + step) % count);
+        }
+        return;
+    case CMD_EXIT:
+        PostMessageW(m_window, WM_CLOSE, 0, 0);
+        return;
+    case CMD_LOCK:
+        m_settings.editLock = !m_settings.editLock;
+        SaveSettings(m_settings);
+        m_message.clear();
+        break;
+    case CMD_FIND:
+        StartFind(false);
+        return;
+    case CMD_REPLACE:
+        StartFind(true);
+        return;
+    case CMD_REPLACE_ONE:
+        if (GetFilePage() != nullptr)
+        {
+            GetFilePage()->ReplaceOne(GetEditText(EDIT_REPLACE));
+        }
+        break;
+    case CMD_REPLACE_ALL:
+        if (GetFilePage() != nullptr)
+        {
+            int count = GetFilePage()->ReplaceAll(GetEditText(EDIT_REPLACE));
+            SetMessage(std::to_wstring(count) + L"곳을 바꿨습니다");
+        }
+        break;
+    case CMD_PREVIOUS_FILE:
+        OpenNextFile(-1);
+        return;
+    case CMD_NEXT_FILE:
+        OpenNextFile(1);
+        return;
+    case CMD_VIEW_ALL:
+        m_settings.viewMode = VIEW_ALL;
+        ApplyTheme();
+        return;
+    case CMD_VIEW_DIFF:
+        m_settings.viewMode = VIEW_DIFF_ONLY;
+        ApplyTheme();
+        return;
+    case CMD_VIEW_CONTEXT:
+        m_settings.viewMode = VIEW_DIFF_CONTEXT;
+        ApplyTheme();
+        return;
+    case CMD_STYLE_NORMAL:
+        m_settings.style = STYLE_NORMAL;
+        ApplyTheme();
+        return;
+    case CMD_STYLE_RIBBON:
+        m_settings.style = STYLE_RIBBON;
+        ApplyTheme();
+        return;
+    case CMD_ZOOM_IN:
+        SetZoom(m_settings.zoom + ZOOM_STEP);
+        return;
+    case CMD_ZOOM_OUT:
+        SetZoom(m_settings.zoom - ZOOM_STEP);
+        return;
+    case CMD_ZOOM_RESET:
+        SetZoom(100);
+        return;
+    case CMD_SHOW_SIDE:
+        m_settings.showSide = !m_settings.showSide;
+        break;
+    case CMD_SHOW_BOTTOM:
+        m_settings.showBottom = !m_settings.showBottom;
+        break;
+    case CMD_IGNORE_SPACE:
+    case CMD_IGNORE_CASE:
+    case CMD_IGNORE_COMMENT:
+    case CMD_FIND_MOVES:
+    case CMD_SKIP_BUILD:
+        ToggleRule(command);
+        return;
+    case CMD_SETTINGS:
+        if (ShowSettingsWindow(m_window, m_settings))
+        {
+            SaveSettings(m_settings);
+        }
+        return;
+    case CMD_ABOUT:
+        MessageBoxW(m_window, L"AdvancedMerge 0.2\n코드 비교와 병합 프로그램", APP_NAME, MB_ICONINFORMATION);
+        return;
+    default:
+        if (GetPage() != nullptr)
+        {
+            GetPage()->OnCommand(command, value);
+        }
+        if (command == CMD_SWAP || command == CMD_SAVE || command == CMD_SAVE_AS_LEFT || command == CMD_SAVE_AS_RIGHT)
+        {
+            UpdatePathBoxes();
+        }
+        break;
     }
     Refresh();
-    return true;
-}
-
-// 저장하지 않은 변경이 있으면 물어본다. 계속 진행해도 되면 true
-bool CMainWindow::ConfirmDiscard()
-{
-    if (!m_document.IsModified(SIDE_LEFT) && !m_document.IsModified(SIDE_RIGHT))
-    {
-        return true;
-    }
-
-    int answer = MessageBoxW(m_window, L"저장하지 않은 변경이 있습니다. 저장하시겠습니까?", APP_NAME, MB_YESNOCANCEL | MB_ICONQUESTION);
-    if (answer == IDYES)
-    {
-        return SaveAll();
-    }
-    return answer == IDNO;
-}
-
-// 창으로 돌아왔을 때 다른 프로그램이 파일을 바꿨는지 확인한다
-void CMainWindow::CheckDiskChange()
-{
-    bool changed = false;
-
-    // 메시지 상자를 닫으면 창이 다시 활성화되어 이 함수가 또 불리므로 겹치지 않게 막는다
-    if (m_checkingDisk || !IsWindowEnabled(m_window))
-    {
-        return;
-    }
-    for (int i = SIDE_LEFT; i < SIDE_COUNT; ++i)
-    {
-        Side side = static_cast<Side>(i);
-        if (m_document.IsOpen(side) && m_document.GetFile(side).IsChangedOnDisk())
-        {
-            changed = true;
-        }
-    }
-    if (!changed)
-    {
-        return;
-    }
-
-    m_checkingDisk = true;
-    std::wstring text = L"다른 프로그램이 파일을 바꿨습니다. 다시 읽을까요?";
-    if (m_document.IsModified(SIDE_LEFT) || m_document.IsModified(SIDE_RIGHT))
-    {
-        text += L"\n저장하지 않은 변경은 사라집니다.";
-    }
-    if (MessageBoxW(m_window, text.c_str(), APP_NAME, MB_YESNO | MB_ICONQUESTION) == IDYES)
-    {
-        Reload();
-    }
-    else
-    {
-        m_document.GetFile(SIDE_LEFT).RememberDiskTime();
-        m_document.GetFile(SIDE_RIGHT).RememberDiskTime();
-    }
-    m_checkingDisk = false;
 }

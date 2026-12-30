@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cwctype>
 
 static const float MAP_WIDTH = 26.0f;
 static const float MIDDLE_NORMAL = 48.0f;
@@ -27,6 +28,25 @@ static const size_t MAX_SHOWN = 4000;
 // 저장해 둘 글자 배치의 한도. 넘으면 비우고 다시 만든다.
 static const size_t MAX_CACHE = 3000;
 
+static bool IsWordChar(wchar_t c)
+{
+    return c == L'_' || iswalnum(c) != 0;
+}
+
+static bool IsBefore(const TextPos& a, const TextPos& b)
+{
+    return a.line < b.line || (a.line == b.line && a.column < b.column);
+}
+
+static bool IsHitBefore(const FindHit& a, const FindHit& b)
+{
+    if (a.side != b.side)
+    {
+        return a.side < b.side;
+    }
+    return a.line < b.line;
+}
+
 static DiffColor GetDiffColor(RowKind kind)
 {
     switch (kind)
@@ -39,33 +59,6 @@ static DiffColor GetDiffColor(RowKind kind)
         return DIFF_COLOR_MINOR;
     default:
         return DIFF_COLOR_MODIFIED;
-    }
-}
-
-static UINT32 GetSyntaxColor(const Theme& theme, SyntaxKind kind)
-{
-    switch (kind)
-    {
-    case SYNTAX_KEYWORD:
-        return theme.keyword;
-    case SYNTAX_CONTROL:
-        return theme.control;
-    case SYNTAX_TYPE:
-        return theme.type;
-    case SYNTAX_FUNCTION:
-        return theme.function;
-    case SYNTAX_PREPROCESSOR:
-        return theme.preprocessor;
-    case SYNTAX_MACRO:
-        return theme.macro;
-    case SYNTAX_STRING:
-        return theme.string;
-    case SYNTAX_COMMENT:
-        return theme.comment;
-    case SYNTAX_NUMBER:
-        return theme.number;
-    default:
-        return theme.text;
     }
 }
 
@@ -90,19 +83,54 @@ void CCompareView::ClearCache()
     m_cache[SIDE_RIGHT].clear();
 }
 
+// 펼쳐 둔 줄을 줄 번호로 옮겨 적는다. 고친 뒤 행 번호가 달라져도 펼친 곳이 다시 접히지 않게 하기 위해서다.
+void CCompareView::KeepUnfolded()
+{
+    const std::vector<DiffRow>& rows = m_document.GetRows();
+    std::vector<bool> unfolded(rows.size(), false);
+
+    for (size_t i = 0; i < rows.size(); ++i)
+    {
+        int line = rows[i].line[SIDE_LEFT];
+        if (line >= 0 && line < static_cast<int>(m_unfoldedLines.size()))
+        {
+            unfolded[i] = m_unfoldedLines[line];
+        }
+    }
+    m_unfolded = unfolded;
+}
+
 void CCompareView::Update()
 {
-    int rowCount = static_cast<int>(m_document.GetRows().size());
+    const std::vector<DiffRow>& rows = m_document.GetRows();
+    int rowCount = static_cast<int>(rows.size());
+    int quickRow = m_document.GetQuickRow();
 
-    if (m_revision != m_document.GetRevision())
+    if (m_revision + 1 == m_document.GetRevision() && quickRow >= 0)
+    {
+        // 한 줄만 바뀌었으면 그 줄만 다시 만든다. 큰 파일에서도 글자를 칠 때 버벅이지 않는다.
+        m_revision = m_document.GetRevision();
+        m_cache[SIDE_LEFT].erase(quickRow);
+        m_cache[SIDE_RIGHT].erase(quickRow);
+    }
+    else if (m_revision != m_document.GetRevision())
     {
         m_revision = m_document.GetRevision();
-        m_unfolded.assign(rowCount, false);
+        KeepUnfolded();
         BuildCommentStates();
         ClearCache();
     }
 
+    int lineCount = static_cast<int>(m_document.GetFile(m_focus).lines.size());
+    m_caret.line = std::clamp(m_caret.line, 0, std::max(0, lineCount - 1));
+    m_anchor.line = std::clamp(m_anchor.line, 0, std::max(0, lineCount - 1));
     m_currentRow = std::clamp(m_currentRow, 0, std::max(0, rowCount - 1));
+
+    // 고치는 동안 행이 밀려도 커서가 있는 줄을 따라간다. 빈자리를 고른 상태라면 그대로 둔다.
+    if (m_currentRow < rowCount && rows[m_currentRow].line[m_focus] >= 0)
+    {
+        m_currentRow = std::max(0, m_document.GetRowOfLine(m_focus, m_caret.line));
+    }
     m_currentHunk = FindHunk(m_currentRow);
     m_hover = CopyButton();
     BuildItems();
@@ -114,6 +142,9 @@ void CCompareView::ResetPosition()
     m_scroll = 0.0f;
     m_sideScroll = 0.0f;
     m_currentRow = 0;
+    m_caret = TextPos();
+    m_anchor = TextPos();
+    m_unfoldedLines.clear();
     Update();
 
     // 첫 줄부터 다르면 다음 차이로 넘어가지 않도록 첫 묶음을 직접 찾는다
@@ -158,6 +189,12 @@ void CCompareView::BuildItems()
             {
                 visible[i] = true;
             }
+        }
+
+        // 고치는 중인 줄이 같아졌다고 눈앞에서 접히면 안 된다
+        if (m_currentRow < rowCount)
+        {
+            visible[m_currentRow] = true;
         }
     }
 
@@ -460,8 +497,544 @@ int CCompareView::FindHunk(int row) const
 
 void CCompareView::SelectRow(int row)
 {
+    const std::vector<DiffRow>& rows = m_document.GetRows();
+
     m_currentRow = row;
     m_currentHunk = FindHunk(row);
+    if (row < 0 || row >= static_cast<int>(rows.size()))
+    {
+        return;
+    }
+
+    // 지금 쪽에 줄이 없으면 반대쪽으로 커서를 옮긴다
+    if (rows[row].line[m_focus] < 0)
+    {
+        Side other = SIDE_LEFT;
+        if (m_focus == SIDE_LEFT)
+        {
+            other = SIDE_RIGHT;
+        }
+        m_focus = other;
+    }
+    m_caret.line = std::max(0, rows[row].line[m_focus]);
+    m_caret.column = 0;
+    m_anchor = m_caret;
+    m_wantedX = -1.0f;
+}
+
+Side CCompareView::GetFocusSide() const
+{
+    return m_focus;
+}
+
+TextPos CCompareView::GetCaret() const
+{
+    return m_caret;
+}
+
+void CCompareView::SetCaret(Side side, TextPos position, bool extend)
+{
+    const std::vector<TextLine>& lines = m_document.GetFile(side).lines;
+
+    if (side != m_focus)
+    {
+        extend = false;
+    }
+    m_focus = side;
+    position.line = std::clamp(position.line, 0, std::max(0, static_cast<int>(lines.size()) - 1));
+    if (lines.empty())
+    {
+        position.column = 0;
+    }
+    else
+    {
+        position.column = std::clamp(position.column, 0, static_cast<int>(lines[position.line].text.size()));
+    }
+    m_caret = position;
+    if (!extend)
+    {
+        m_anchor = position;
+    }
+
+    int row = m_document.GetRowOfLine(side, position.line);
+    if (row >= 0)
+    {
+        m_currentRow = row;
+        m_currentHunk = FindHunk(row);
+
+        // 접힌 곳으로 커서가 가면 그 구간을 편다
+        if (!m_items.empty())
+        {
+            Item item = m_items[FindItem(row)];
+            for (int i = 0; i < item.folded; ++i)
+            {
+                Unfold(item.row + i);
+            }
+            if (item.folded > 0)
+            {
+                BuildItems();
+            }
+        }
+    }
+    m_caretVisible = true;
+    m_wantedX = -1.0f;
+    ShowCaret();
+}
+
+bool CCompareView::HasSelection() const
+{
+    return m_caret.line != m_anchor.line || m_caret.column != m_anchor.column;
+}
+
+void CCompareView::GetSelection(TextPos& begin, TextPos& end) const
+{
+    begin = m_anchor;
+    end = m_caret;
+    if (IsBefore(m_caret, m_anchor))
+    {
+        begin = m_caret;
+        end = m_anchor;
+    }
+}
+
+void CCompareView::SelectAll()
+{
+    const std::vector<TextLine>& lines = m_document.GetFile(m_focus).lines;
+
+    if (lines.empty())
+    {
+        return;
+    }
+    m_anchor = TextPos();
+    m_caret.line = static_cast<int>(lines.size()) - 1;
+    m_caret.column = static_cast<int>(lines.back().text.size());
+}
+
+void CCompareView::GetSelectedRows(int& begin, int& end) const
+{
+    TextPos from;
+    TextPos to;
+
+    begin = m_currentRow;
+    end = m_currentRow + 1;
+    if (!HasSelection())
+    {
+        return;
+    }
+    GetSelection(from, to);
+
+    // 다음 줄 맨 앞에서 끝난 선택은 그 줄을 고른 것이 아니다
+    if (to.column == 0 && to.line > from.line)
+    {
+        --to.line;
+    }
+    begin = m_document.GetRowOfLine(m_focus, from.line);
+    end = m_document.GetRowOfLine(m_focus, to.line) + 1;
+}
+
+void CCompareView::InsertText(const std::wstring& text, bool typing)
+{
+    TextPos begin;
+    TextPos end;
+
+    GetSelection(begin, end);
+    TextPos caret = m_document.EditText(m_focus, begin, end, text, typing && !HasSelection());
+    Update();
+    SetCaret(m_focus, caret, false);
+}
+
+void CCompareView::DeleteText(bool forward, bool word)
+{
+    const std::vector<TextLine>& lines = m_document.GetFile(m_focus).lines;
+    TextPos begin = m_caret;
+    TextPos end = m_caret;
+
+    if (HasSelection())
+    {
+        InsertText(std::wstring(), false);
+        return;
+    }
+    if (lines.empty())
+    {
+        return;
+    }
+
+    const std::wstring& text = lines[m_caret.line].text;
+    if (forward)
+    {
+        if (m_caret.column < static_cast<int>(text.size()))
+        {
+            end.column = m_caret.column + 1;
+            while (word && end.column < static_cast<int>(text.size()) && IsWordChar(text[end.column]) == IsWordChar(text[m_caret.column]))
+            {
+                ++end.column;
+            }
+        }
+        else if (m_caret.line + 1 < static_cast<int>(lines.size()))
+        {
+            end.line = m_caret.line + 1;
+            end.column = 0;
+        }
+    }
+    else
+    {
+        if (m_caret.column > 0)
+        {
+            begin.column = m_caret.column - 1;
+            while (word && begin.column > 0 && IsWordChar(text[begin.column - 1]) == IsWordChar(text[m_caret.column - 1]))
+            {
+                --begin.column;
+            }
+        }
+        else if (m_caret.line > 0)
+        {
+            begin.line = m_caret.line - 1;
+            begin.column = static_cast<int>(lines[begin.line].text.size());
+        }
+    }
+    if (!IsBefore(begin, end))
+    {
+        return;
+    }
+
+    TextPos caret = m_document.EditText(m_focus, begin, end, std::wstring(), false);
+    Update();
+    SetCaret(m_focus, caret, false);
+}
+
+void CCompareView::SelectWord()
+{
+    const std::vector<TextLine>& lines = m_document.GetFile(m_focus).lines;
+    if (lines.empty())
+    {
+        return;
+    }
+
+    const std::wstring& text = lines[m_caret.line].text;
+    int begin = m_caret.column;
+    int end = m_caret.column;
+    while (begin > 0 && IsWordChar(text[begin - 1]))
+    {
+        --begin;
+    }
+    while (end < static_cast<int>(text.size()) && IsWordChar(text[end]))
+    {
+        ++end;
+    }
+    m_anchor = { m_caret.line, begin };
+    m_caret.column = end;
+}
+
+float CCompareView::GetTextLeft(Side side) const
+{
+    return GetPaneRect(side).left + GetNumberWidth() + GetSymbolWidth() - 4.0f;
+}
+
+float CCompareView::GetColumnX(Side side, int row, int column)
+{
+    const CachedLine& line = GetCachedLine(side, row);
+
+    if (line.chars.empty())
+    {
+        return 0.0f;
+    }
+    return line.chars[std::min(static_cast<size_t>(column), line.chars.size() - 1)];
+}
+
+// 화면의 가로 위치에서 가장 가까운 글자 사이를 찾는다
+TextPos CCompareView::GetTextAt(Side side, int row, float x)
+{
+    const CachedLine& line = GetCachedLine(side, row);
+    float wanted = x - GetTextLeft(side) + m_sideScroll;
+    TextPos position;
+
+    position.line = m_document.GetRows()[row].line[side];
+    for (size_t i = 0; i + 1 < line.chars.size(); ++i)
+    {
+        if (wanted < (line.chars[i] + line.chars[i + 1]) / 2.0f)
+        {
+            break;
+        }
+        position.column = static_cast<int>(i) + 1;
+    }
+
+    int length = static_cast<int>(m_document.GetFile(side).lines[position.line].text.size());
+    position.column = std::min(position.column, length);
+    return position;
+}
+
+// 커서가 화면 밖이면 보일 만큼만 옮긴다
+void CCompareView::ShowCaret()
+{
+    int row = m_document.GetRowOfLine(m_focus, m_caret.line);
+    if (row < 0 || m_items.empty())
+    {
+        return;
+    }
+
+    float lineHeight = m_settings.GetLineHeight();
+    float bottom = m_rect.top + GetViewHeight();
+    int item = FindItem(row);
+
+    // 연결 띠에서는 한쪽을 1만큼 옮기려면 전체를 다른 만큼 움직여야 해서 몇 번 나눠 다가간다
+    for (int i = 0; i < 8; ++i)
+    {
+        float top = GetItemTop(m_focus, item);
+        if (top < m_rect.top)
+        {
+            m_scroll -= m_rect.top - top;
+        }
+        else if (top + lineHeight > bottom)
+        {
+            m_scroll += top + lineHeight - bottom;
+        }
+        else
+        {
+            break;
+        }
+        LimitScroll();
+    }
+
+    float x = GetColumnX(m_focus, row, m_caret.column);
+    float shown = GetPaneRect(m_focus).right - GetTextLeft(m_focus);
+    if (x < m_sideScroll)
+    {
+        m_sideScroll = std::max(0.0f, x - 40.0f);
+    }
+    if (x > m_sideScroll + shown - 20.0f)
+    {
+        m_sideScroll = x - shown + 60.0f;
+    }
+    LimitScroll();
+}
+
+// 같은 쪽에서 줄이 있는 다음 행으로 옮긴다. 빈자리와 접힌 곳은 건너뛴다.
+void CCompareView::MoveCaretRow(int amount, bool extend)
+{
+    const std::vector<DiffRow>& rows = m_document.GetRows();
+    int row = m_document.GetRowOfLine(m_focus, m_caret.line);
+    int step = 1;
+
+    if (row < 0 || m_items.empty())
+    {
+        return;
+    }
+    if (m_wantedX < 0.0f)
+    {
+        m_wantedX = GetColumnX(m_focus, row, m_caret.column);
+    }
+    if (amount < 0)
+    {
+        step = -1;
+        amount = -amount;
+    }
+
+    int item = FindItem(row);
+    int target = item;
+    while (amount > 0)
+    {
+        item += step;
+        if (item < 0 || item >= static_cast<int>(m_items.size()))
+        {
+            break;
+        }
+        if (m_items[item].folded == 0 && rows[m_items[item].row].line[m_focus] >= 0)
+        {
+            target = item;
+            --amount;
+        }
+    }
+
+    float wanted = m_wantedX;
+    SetCaret(m_focus, GetTextAt(m_focus, m_items[target].row, GetTextLeft(m_focus) + wanted - m_sideScroll), extend);
+    m_wantedX = wanted;
+}
+
+bool CCompareView::OnKey(WPARAM key, bool control, bool shift)
+{
+    const std::vector<TextLine>& lines = m_document.GetFile(m_focus).lines;
+    int page = std::max(1, static_cast<int>(GetViewHeight() / m_settings.GetLineHeight()) - 1);
+    int length = 0;
+    TextPos next = m_caret;
+
+    if (!lines.empty())
+    {
+        length = static_cast<int>(lines[m_caret.line].text.size());
+    }
+    switch (key)
+    {
+    case VK_UP:
+        if (control)
+        {
+            ScrollBy(-1.0f);
+            return true;
+        }
+        MoveCaretRow(-1, shift);
+        return true;
+
+    case VK_DOWN:
+        if (control)
+        {
+            ScrollBy(1.0f);
+            return true;
+        }
+        MoveCaretRow(1, shift);
+        return true;
+
+    case VK_PRIOR:
+        m_scroll -= page * m_settings.GetLineHeight();
+        LimitScroll();
+        MoveCaretRow(-page, shift);
+        return true;
+
+    case VK_NEXT:
+        m_scroll += page * m_settings.GetLineHeight();
+        LimitScroll();
+        MoveCaretRow(page, shift);
+        return true;
+
+    case VK_LEFT:
+        if (HasSelection() && !shift)
+        {
+            TextPos end;
+            GetSelection(next, end);
+        }
+        else if (m_caret.column > 0)
+        {
+            const std::wstring& text = lines[m_caret.line].text;
+            --next.column;
+
+            // 단어 이동은 공백을 지나 앞 단어의 처음까지 간다
+            while (control && next.column > 0 && iswspace(text[next.column]))
+            {
+                --next.column;
+            }
+            while (control && next.column > 0 && IsWordChar(text[next.column]) && IsWordChar(text[next.column - 1]))
+            {
+                --next.column;
+            }
+        }
+        else if (m_caret.line > 0)
+        {
+            --next.line;
+            next.column = static_cast<int>(lines[next.line].text.size());
+        }
+        SetCaret(m_focus, next, shift);
+        return true;
+
+    case VK_RIGHT:
+        if (HasSelection() && !shift)
+        {
+            TextPos begin;
+            GetSelection(begin, next);
+        }
+        else if (m_caret.column < length)
+        {
+            const std::wstring& text = lines[m_caret.line].text;
+            ++next.column;
+            while (control && next.column < length && IsWordChar(text[next.column]) && IsWordChar(text[next.column - 1]))
+            {
+                ++next.column;
+            }
+            while (control && next.column < length && iswspace(text[next.column]))
+            {
+                ++next.column;
+            }
+        }
+        else if (m_caret.line + 1 < static_cast<int>(lines.size()))
+        {
+            ++next.line;
+            next.column = 0;
+        }
+        SetCaret(m_focus, next, shift);
+        return true;
+
+    case VK_HOME:
+        next.column = 0;
+        if (control)
+        {
+            next.line = 0;
+        }
+        else if (!lines.empty())
+        {
+            // 첫 번째는 글자가 시작하는 곳, 한 번 더 누르면 줄의 맨 앞으로 간다
+            size_t first = lines[m_caret.line].text.find_first_not_of(L" \t");
+            if (first != std::wstring::npos && static_cast<int>(first) != m_caret.column)
+            {
+                next.column = static_cast<int>(first);
+            }
+        }
+        SetCaret(m_focus, next, shift);
+        return true;
+
+    case VK_END:
+        next.column = length;
+        if (control && !lines.empty())
+        {
+            next.line = static_cast<int>(lines.size()) - 1;
+            next.column = static_cast<int>(lines.back().text.size());
+        }
+        SetCaret(m_focus, next, shift);
+        return true;
+    }
+    return false;
+}
+
+void CCompareView::SetFocused(bool focused)
+{
+    m_focused = focused;
+    m_caretVisible = true;
+}
+
+void CCompareView::BlinkCaret()
+{
+    m_caretVisible = !m_caretVisible;
+}
+
+void CCompareView::SetHits(const std::vector<FindHit>* hits)
+{
+    m_hits = hits;
+}
+
+void CCompareView::SetPendingPin(Side side, int line)
+{
+    m_pinSide = side;
+    m_pinLine = line;
+}
+
+bool CCompareView::GetCaretRect(D2D1_RECT_F& rect) const
+{
+    int row = m_document.GetRowOfLine(m_focus, m_caret.line);
+    if (row < 0 || m_items.empty())
+    {
+        return false;
+    }
+
+    auto found = m_cache[m_focus].find(row);
+    float x = GetTextLeft(m_focus) - m_sideScroll;
+    if (found != m_cache[m_focus].end() && !found->second.chars.empty())
+    {
+        x += found->second.chars[std::min(static_cast<size_t>(m_caret.column), found->second.chars.size() - 1)];
+    }
+
+    float top = GetItemTop(m_focus, FindItem(row));
+    rect = D2D1::RectF(x, top, x + 1.0f, top + m_settings.GetLineHeight());
+    return top >= m_rect.top - 1.0f && top < m_rect.top + GetViewHeight();
+}
+
+void CCompareView::Unfold(int row)
+{
+    int line = m_document.GetRows()[row].line[SIDE_LEFT];
+
+    m_unfolded[row] = true;
+    if (line >= 0)
+    {
+        if (line >= static_cast<int>(m_unfoldedLines.size()))
+        {
+            m_unfoldedLines.resize(line + 1, false);
+        }
+        m_unfoldedLines[line] = true;
+    }
 }
 
 // 행이 화면 밖이거나 가장자리에 붙어 있으면 위에서 3분의 1 지점으로 옮긴다
@@ -484,8 +1057,8 @@ void CCompareView::SelectHunk(int hunk)
     {
         return;
     }
+    SelectRow(m_document.GetHunks()[hunk].rowBegin);
     m_currentHunk = hunk;
-    m_currentRow = m_document.GetHunks()[hunk].rowBegin;
     ShowRow(m_currentRow);
 }
 
@@ -517,6 +1090,11 @@ void CCompareView::GoToPrevious()
             return;
         }
     }
+}
+
+void CCompareView::GoToHunk(int hunk)
+{
+    SelectHunk(hunk);
 }
 
 int CCompareView::GetCurrentHunk() const
@@ -614,7 +1192,7 @@ void CCompareView::ScrollToMap(float y)
     LimitScroll();
 }
 
-ViewAction CCompareView::OnMouseDown(float x, float y)
+ViewAction CCompareView::OnMouseDown(float x, float y, int clicks, bool shift)
 {
     if (m_hover.hunk >= 0)
     {
@@ -646,20 +1224,42 @@ ViewAction CCompareView::OnMouseDown(float x, float y)
         int item = FindItemAt(static_cast<Side>(side), y);
         if (item < 0)
         {
-            return VIEW_ACTION_NONE;
+            // 글이 끝난 아래쪽을 누르면 마지막 줄 끝으로 간다
+            TextPos last;
+            last.line = static_cast<int>(m_document.GetFile(static_cast<Side>(side)).lines.size());
+            last.column = 1000000;
+            SetCaret(static_cast<Side>(side), last, shift);
+            return VIEW_ACTION_REDRAW;
         }
         if (m_items[item].folded > 0)
         {
             Item fold = m_items[item];
             for (int i = 0; i < fold.folded; ++i)
             {
-                m_unfolded[fold.row + i] = true;
+                Unfold(fold.row + i);
             }
             BuildItems();
             LimitScroll();
             return VIEW_ACTION_REDRAW;
         }
-        SelectRow(m_items[item].row);
+
+        int row = m_items[item].row;
+        if (m_document.GetRows()[row].line[side] < 0)
+        {
+            // 줄이 없는 빈자리. 커서를 둘 곳은 없지만 묶음은 고를 수 있어야 한다.
+            m_currentRow = row;
+            m_currentHunk = FindHunk(row);
+            return VIEW_ACTION_REDRAW;
+        }
+        SetCaret(static_cast<Side>(side), GetTextAt(static_cast<Side>(side), row, x), shift);
+        if (clicks == 2)
+        {
+            SelectWord();
+        }
+        else
+        {
+            m_dragText = true;
+        }
         return VIEW_ACTION_REDRAW;
     }
     return VIEW_ACTION_NONE;
@@ -682,6 +1282,27 @@ ViewAction CCompareView::OnMouseMove(float x, float y, bool pressed)
         float ratio = (x - left.left - width * shown / 2.0f) / (width * (1.0f - shown));
         m_sideScroll = ratio * GetMaxSideScroll();
         LimitScroll();
+        return VIEW_ACTION_REDRAW;
+    }
+
+    if (pressed && m_dragText)
+    {
+        // 위아래로 벗어나면 화면을 밀면서 계속 고른다
+        if (y < m_rect.top)
+        {
+            ScrollBy(-1.0f);
+        }
+        if (y > m_rect.top + GetViewHeight())
+        {
+            ScrollBy(1.0f);
+        }
+
+        float inside = std::clamp(y, m_rect.top + 1.0f, m_rect.top + GetViewHeight() - 1.0f);
+        int item = FindItemAt(m_focus, inside);
+        if (item >= 0 && m_items[item].folded == 0 && m_document.GetRows()[m_items[item].row].line[m_focus] >= 0)
+        {
+            SetCaret(m_focus, GetTextAt(m_focus, m_items[item].row, x), true);
+        }
         return VIEW_ACTION_REDRAW;
     }
 
@@ -714,6 +1335,7 @@ void CCompareView::OnMouseUp()
 {
     m_dragMap = false;
     m_dragSide = false;
+    m_dragText = false;
 }
 
 void CCompareView::OnMouseLeave()
@@ -737,7 +1359,12 @@ bool CCompareView::SelectAt(float x, float y, Side& side)
         {
             return false;
         }
-        SelectRow(m_items[item].row);
+
+        // 고른 글자가 있을 때 우클릭하면 그 선택에 대해 명령을 쓰려는 것이므로 그대로 둔다
+        if (!HasSelection() && m_document.GetRows()[m_items[item].row].line[side] >= 0)
+        {
+            SetCaret(side, GetTextAt(side, m_items[item].row, x), false);
+        }
         return true;
     }
     return false;
@@ -831,6 +1458,10 @@ void CCompareView::DrawItem(Side side, int index, const D2D1_RECT_F& pane, float
         if (row.kind != ROW_SAME)
         {
             DiffColor color = GetDiffColor(row.kind);
+            if (row.moved >= 0)
+            {
+                color = DIFF_COLOR_MOVED;
+            }
             if (theme.outline)
             {
                 m_canvas.FillRect(D2D1::RectF(rect.left, rect.top, rect.left + 3.0f, rect.bottom), theme.wordColor[color]);
@@ -846,10 +1477,21 @@ void CCompareView::DrawItem(Side side, int index, const D2D1_RECT_F& pane, float
         D2D1_RECT_F text = D2D1::RectF(rect.left + GetNumberWidth() + GetSymbolWidth() - 4.0f, rect.top, rect.right, rect.bottom);
 
         m_canvas.DrawText(std::to_wstring(line + 1), number, FONT_CODE, m_settings.GetFontSize() * 0.85f, TEXT_RIGHT, theme.lineNumber);
-        m_canvas.DrawText(symbols[row.kind], symbol, FONT_CODE, m_settings.GetFontSize(), TEXT_CENTER, theme.text);
+        std::wstring mark = symbols[row.kind];
+        if (row.moved >= 0)
+        {
+            mark = L"\x2195";
+        }
+        if (m_document.IsPinned(side, line) || (m_pinSide == side && m_pinLine == line))
+        {
+            float center = (rect.top + rect.bottom) / 2.0f;
+            m_canvas.FillRound(D2D1::RectF(rect.left + 3.0f, center - 3.0f, rect.left + 9.0f, center + 3.0f), 3.0f, theme.accent);
+        }
+        m_canvas.DrawText(mark, symbol, FONT_CODE, m_settings.GetFontSize(), TEXT_CENTER, theme.text);
 
         const CachedLine& cached = GetCachedLine(side, item.row);
         m_canvas.PushClip(text);
+        DrawSelection(side, item.row, line, text);
         for (const D2D1_RECT_F& word : cached.words)
         {
             D2D1_RECT_F mark = D2D1::RectF(text.left + word.left - m_sideScroll, rect.top + 1.0f, text.left + word.right - m_sideScroll, rect.bottom - 1.0f);
@@ -859,6 +1501,11 @@ void CCompareView::DrawItem(Side side, int index, const D2D1_RECT_F& pane, float
         {
             m_canvas.DrawLayout(cached.layout.Get(), text.left - m_sideScroll, rect.top, theme.text);
         }
+        if (m_focused && m_caretVisible && side == m_focus && line == m_caret.line)
+        {
+            float x = std::floor(text.left + GetColumnX(side, item.row, m_caret.column) - m_sideScroll) + 0.5f;
+            m_canvas.DrawLine(x, rect.top + 2.0f, x, rect.bottom - 2.0f, theme.text, 1.4f);
+        }
         m_canvas.PopClip();
     }
 
@@ -866,6 +1513,57 @@ void CCompareView::DrawItem(Side side, int index, const D2D1_RECT_F& pane, float
     {
         m_canvas.DrawLine(rect.left, rect.top + 0.5f, rect.right, rect.top + 0.5f, theme.accent, 1.0f);
         m_canvas.DrawLine(rect.left, rect.bottom - 0.5f, rect.right, rect.bottom - 0.5f, theme.accent, 1.0f);
+    }
+}
+
+// 선택한 글자의 바탕과, 찾은 글자의 테두리를 그린다
+void CCompareView::DrawSelection(Side side, int row, int line, const D2D1_RECT_F& text)
+{
+    const Theme& theme = m_settings.GetTheme();
+    int length = static_cast<int>(m_document.GetFile(side).lines[line].text.size());
+
+    if (side == m_focus && HasSelection())
+    {
+        TextPos begin;
+        TextPos end;
+        GetSelection(begin, end);
+        if (line >= begin.line && line <= end.line)
+        {
+            int from = 0;
+            int to = length;
+            float extra = 0.0f;
+            if (line == begin.line)
+            {
+                from = begin.column;
+            }
+            if (line == end.line)
+            {
+                to = end.column;
+            }
+            else
+            {
+                // 줄바꿈까지 고른 것이 보이도록 조금 더 칠한다
+                extra = 6.0f;
+            }
+
+            float left = text.left - m_sideScroll + GetColumnX(side, row, from);
+            float right = text.left - m_sideScroll + GetColumnX(side, row, to) + extra;
+            m_canvas.FillRect(D2D1::RectF(left, text.top, right, text.bottom), theme.selection);
+        }
+    }
+    if (m_hits == nullptr)
+    {
+        return;
+    }
+
+    FindHit first;
+    first.side = side;
+    first.line = line;
+    for (auto it = std::lower_bound(m_hits->begin(), m_hits->end(), first, IsHitBefore); it != m_hits->end() && it->side == side && it->line == line; ++it)
+    {
+        float left = text.left - m_sideScroll + GetColumnX(side, row, it->column);
+        float right = text.left - m_sideScroll + GetColumnX(side, row, it->column + it->length);
+        m_canvas.FrameRound(D2D1::RectF(left - 1.0f, text.top + 1.0f, right + 1.0f, text.bottom - 1.0f), 2.0f, theme.accent, 1.0f);
     }
 }
 
@@ -936,7 +1634,8 @@ CCompareView::CachedLine CCompareView::MakeLine(Side side, int rowIndex, float f
         return line;
     }
 
-    if (IsCodeFile(file.GetPath()))
+    line.chars = GetCharPositions(line.layout.Get(), text.size());
+    if (IsCodeFile(file.GetPath()) && lineIndex < static_cast<int>(m_inComment[side].size()))
     {
         bool inComment = m_inComment[side][lineIndex];
         for (const SyntaxSpan& span : ParseSyntax(text, inComment))
@@ -958,7 +1657,7 @@ CCompareView::CachedLine CCompareView::MakeLine(Side side, int rowIndex, float f
     const std::wstring& rightText = m_document.GetFile(SIDE_RIGHT).lines[row.line[SIDE_RIGHT]].text;
     CDiffEngine::CompareWords(leftText, rightText, ranges[SIDE_LEFT], ranges[SIDE_RIGHT]);
 
-    std::vector<float> positions = GetCharPositions(line.layout.Get(), text.size());
+    const std::vector<float>& positions = line.chars;
 
     for (const TextRange& range : ranges[side])
     {
