@@ -440,7 +440,9 @@ TextPos CDocument::EditText(Side side, TextPos begin, TextPos end, const std::ws
     edit.caretAfter = caret;
 
     // 같은 줄에 이어서 친 글자는 앞의 변경에 합친다. 저장한 뒤라면 합치지 않아야 저장된 상태로 되돌아갈 수 있다.
-    bool merge = typing && !m_undo.empty() && m_redo.empty() && m_distance[side] != 0 && edit.before.size() == 1 && edit.after.size() == 1;
+    // 선택한 글자를 덮어쓴 입력은 새로 시작하고, 그 뒤에 이어 친 글자는 거기에 합친다.
+    bool isInsert = begin.line == end.line && begin.column == end.column;
+    bool merge = typing && isInsert && !m_undo.empty() && m_redo.empty() && m_distance[side] != 0 && edit.before.size() == 1 && edit.after.size() == 1;
     if (merge)
     {
         const Edit& previous = m_undo.back();

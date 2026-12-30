@@ -260,12 +260,27 @@ void CMergePage::Draw()
 
             // 고른 것이 무엇인지 한눈에 보이도록 단추로 늘어놓는다
             static const wchar_t* const texts[] = { L"왼쪽", L"오른쪽", L"왼쪽+오른쪽", L"오른쪽+왼쪽", L"원래대로", L"직접 고치기" };
+            static const wchar_t* const shortTexts[] = { L"왼쪽", L"오른쪽", L"왼+오", L"오+왼", L"원래", L"직접" };
             static const int commands[] = { CMD_MERGE_LEFT, CMD_MERGE_RIGHT, CMD_MERGE_LEFT_RIGHT, CMD_MERGE_RIGHT_LEFT, CMD_MERGE_BASE, CMD_MERGE_EDIT };
             static const MergeChoice choices[] = { CHOICE_LEFT, CHOICE_RIGHT, CHOICE_LEFT_RIGHT, CHOICE_RIGHT_LEFT, CHOICE_BASE, CHOICE_CUSTOM };
             float x = m_rect.left + width + 4.0f;
+            float total = 4.0f;
+
+            for (size_t k = 0; k < ARRAYSIZE(texts); ++k)
+            {
+                total += canvas.MeasureText(texts[k], FONT_UI, 12.0f) + 17.0f;
+            }
+            // 가운데 칸에 다 들어가지 않으면 짧은 이름으로 바꾼다
+            bool isNarrow = total > width;
+
             for (size_t k = 0; k < ARRAYSIZE(commands); ++k)
             {
-                float wide = canvas.MeasureText(texts[k], FONT_UI, 12.0f) + 14.0f;
+                const wchar_t* text = texts[k];
+                if (isNarrow)
+                {
+                    text = shortTexts[k];
+                }
+                float wide = canvas.MeasureText(text, FONT_UI, 12.0f) + 14.0f;
                 D2D1_RECT_F button = D2D1::RectF(x, top + 1.0f, x + wide, bottom - 1.0f);
                 UINT32 color = theme.text;
                 if (chunk.choice == choices[k])
@@ -277,10 +292,10 @@ void CMergePage::Draw()
                 {
                     canvas.FillRound(button, std::min(theme.corner, 4.0f), theme.hoverBack);
                 }
-                canvas.DrawText(texts[k], button, FONT_UI, 12.0f, TEXT_CENTER, color);
+                canvas.DrawText(text, button, FONT_UI, 12.0f, TEXT_CENTER, color);
                 if (top >= body.top - 2.0f)
                 {
-                    ui.AddHit(button, commands[k], row.chunk, true, std::wstring());
+                    ui.AddHit(button, commands[k], row.chunk, true, texts[k]);
                 }
                 x += wide + 3.0f;
             }

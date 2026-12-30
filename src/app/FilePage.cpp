@@ -50,6 +50,7 @@ bool CFilePage::OpenSide(Side side, const std::wstring& path)
     m_compareTime = static_cast<int>(GetTickCount() - begin);
     m_names[side].clear();
     m_pinLine = -1;
+    m_host.SetMessage(L"두 줄을 맞췄습니다. 같은 줄에서 다시 하면 풀립니다");
     m_view.SetPendingPin(SIDE_LEFT, -1);
     m_view.ResetPosition();
     AfterChange();

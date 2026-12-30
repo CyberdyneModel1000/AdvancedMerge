@@ -445,7 +445,7 @@ void CGrid::Draw(CUi& ui, const D2D1_RECT_F& rect, int command)
     lefts.push_back(x);
 
     canvas.PushClip(rect);
-    canvas.FillRect(rect, theme.panel);
+    canvas.FillRect(rect, theme.background);
     if (m_hasHeader)
     {
         for (size_t c = 0; c < columns.size(); ++c)

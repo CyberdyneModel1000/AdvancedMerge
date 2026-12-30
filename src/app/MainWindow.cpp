@@ -1337,7 +1337,8 @@ void CMainWindow::Layout()
     if (showBottom)
     {
         m_settings.bottomHeight = std::clamp(m_settings.bottomHeight, 90.0f, std::max(90.0f, bottom - top - 200.0f));
-        m_bottomRect.top = bottom - m_settings.bottomHeight;
+        // 창이 낮아도 비교 화면이 먼저 보이도록 그릴 때만 줄인다
+        m_bottomRect.top = bottom - std::min(m_settings.bottomHeight, (bottom - top) * 0.4f);
         bottom = m_bottomRect.top - SPLIT;
     }
 

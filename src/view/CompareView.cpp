@@ -638,7 +638,7 @@ void CCompareView::InsertText(const std::wstring& text, bool typing)
     TextPos end;
 
     GetSelection(begin, end);
-    TextPos caret = m_document.EditText(m_focus, begin, end, text, typing && !HasSelection());
+    TextPos caret = m_document.EditText(m_focus, begin, end, text, typing);
     Update();
     SetCaret(m_focus, caret, false);
 }
