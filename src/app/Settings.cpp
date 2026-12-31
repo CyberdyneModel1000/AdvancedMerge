@@ -161,6 +161,12 @@ void LoadSettings(Settings& settings)
     wchar_t themeName[64] = {};
     GetPrivateProfileStringW(SECTION_VIEW, L"ThemeName", L"", themeName, 64, path.c_str());
     settings.themeIndex = 0;
+
+    // 1.2 에서 Windows 95 로 바뀐 테마
+    if (wcscmp(themeName, L"고전 데스크톱") == 0)
+    {
+        wcscpy(themeName, L"Windows 95");
+    }
     for (int i = 0; i < themeCount; ++i)
     {
         if (settings.themes[i].name == themeName)
@@ -181,6 +187,17 @@ void LoadSettings(Settings& settings)
     settings.makeBackup = ReadInt(path, SECTION_VIEW, L"Backup", 1, 0, 1) == 1;
     settings.codeMap = ReadBool(path, SECTION_VIEW, L"CodeMap");
     settings.newLeft = ReadBool(path, SECTION_VIEW, L"NewLeft");
+    settings.autoReload = ReadBool(path, SECTION_VIEW, L"AutoReload");
+
+    // 원격 접속처럼 Windows 가 움직임을 꺼 둔 환경이면 처음에는 우리도 끈다
+    BOOL allowed = TRUE;
+    MotionLevel motion = MOTION_FULL;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &allowed, 0);
+    if (!allowed)
+    {
+        motion = MOTION_OFF;
+    }
+    settings.motion = static_cast<MotionLevel>(ReadInt(path, SECTION_VIEW, L"Motion", motion, MOTION_OFF, MOTION_FULL));
     settings.showSide = ReadInt(path, SECTION_VIEW, L"ShowSide", 1, 0, 1) == 1;
     settings.showBottom = ReadInt(path, SECTION_VIEW, L"ShowBottom", 1, 0, 1) == 1;
     settings.sideWidth = static_cast<float>(ReadInt(path, SECTION_VIEW, L"SideWidth", 250, 120, 1000));
@@ -254,6 +271,8 @@ void SaveSettings(const Settings& settings)
     WriteInt(path, SECTION_VIEW, L"Backup", static_cast<int>(settings.makeBackup));
     WriteInt(path, SECTION_VIEW, L"CodeMap", static_cast<int>(settings.codeMap));
     WriteInt(path, SECTION_VIEW, L"NewLeft", static_cast<int>(settings.newLeft));
+    WriteInt(path, SECTION_VIEW, L"AutoReload", static_cast<int>(settings.autoReload));
+    WriteInt(path, SECTION_VIEW, L"Motion", settings.motion);
     WriteInt(path, SECTION_VIEW, L"ShowSide", static_cast<int>(settings.showSide));
     WriteInt(path, SECTION_VIEW, L"ShowBottom", static_cast<int>(settings.showBottom));
     WriteInt(path, SECTION_VIEW, L"SideWidth", static_cast<int>(settings.sideWidth));

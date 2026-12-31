@@ -24,8 +24,8 @@ static Side GetOther(Side side)
 // 비교가 이 시간(ms)보다 오래 걸리면 뒤쪽 스레드에 맡긴다
 static const int QUICK_COMPARE = 4;
 
-// 바뀐 파일을 다시 읽을지 묻고 나서 이 시간(ms) 동안은 또 묻지 않는다. 질문 창이 닫힐 때도 창이 활성화되기 때문이다.
-static const ULONGLONG ASK_AGAIN = 500;
+// 다른 프로그램이 파일을 바꿨을 때 코드 위에 나오는 알림 줄의 높이
+static const float NOTICE_HEIGHT = 36.0f;
 
 // 바뀐 파일을 읽지 못했을 때 0.1초 간격으로 다시 해 보는 횟수
 static const int RELOAD_TRIES = 5;
@@ -223,13 +223,73 @@ bool CFilePage::GetPaths(std::wstring& left, std::wstring& right) const
 
 void CFilePage::SetRect(const D2D1_RECT_F& rect)
 {
+    D2D1_RECT_F view = rect;
+
     m_rect = rect;
-    m_view.SetRect(rect);
+    if (m_changed[SIDE_LEFT] || m_changed[SIDE_RIGHT])
+    {
+        view.top += NOTICE_HEIGHT;
+    }
+    m_view.SetRect(view);
 }
 
 void CFilePage::Draw()
 {
     m_view.Draw();
+    if (m_changed[SIDE_LEFT] || m_changed[SIDE_RIGHT])
+    {
+        DrawNotice();
+    }
+}
+
+// 질문 창 대신 알림 줄을 쓴다. Visual Studio 에서 고치는 동안 창이 튀어나와 입력을 가로채면 안 되기 때문이다.
+void CFilePage::DrawNotice()
+{
+    CUi& ui = m_host.GetUi();
+    CCanvas& canvas = m_host.GetCanvas();
+    const Theme& theme = ui.GetTheme();
+    D2D1_RECT_F bar = D2D1::RectF(m_rect.left, m_rect.top, m_rect.right, m_rect.top + NOTICE_HEIGHT);
+    std::wstring text = L"다른 프로그램이 두 파일을 바꿨습니다.";
+
+    if (!m_changed[SIDE_RIGHT])
+    {
+        text = L"다른 프로그램이 왼쪽 파일을 바꿨습니다.";
+    }
+    if (!m_changed[SIDE_LEFT])
+    {
+        text = L"다른 프로그램이 오른쪽 파일을 바꿨습니다.";
+    }
+    if (IsModified())
+    {
+        text += L" 다시 읽으면 저장하지 않은 편집이 사라집니다.";
+    }
+
+    canvas.FillRect(bar, theme.background);
+    canvas.PushClip(bar);
+    if (m_noticeAnim.IsRunning())
+    {
+        // 위에서 내려온다
+        float move = m_noticeAnim.Get();
+        bar.top += move;
+        bar.bottom += move;
+        canvas.RequestFrame();
+    }
+    canvas.FillRect(bar, theme.lineColor[DIFF_COLOR_MODIFIED]);
+    canvas.FillRect(D2D1::RectF(bar.left, bar.top, bar.left + 4.0f, bar.bottom), theme.accent);
+    canvas.DrawLine(bar.left, bar.bottom - 0.5f, bar.right, bar.bottom - 0.5f, theme.border, 1.0f);
+    ui.Icon(ICON_REFRESH, bar.left + 14.0f, bar.top + 10.0f, theme.text);
+    canvas.DrawText(text, D2D1::RectF(bar.left + 38.0f, bar.top, bar.right - 310.0f, bar.bottom), FONT_UI, 12.5f, TEXT_LEFT, theme.text);
+
+    float right = bar.right - 10.0f;
+    if (!IsModified())
+    {
+        ui.TextButton(D2D1::RectF(right - 116.0f, bar.top + 5.0f, right, bar.bottom - 5.0f), L"앞으로 자동으로", CMD_DISK_AUTO, 0);
+        right -= 122.0f;
+    }
+    ui.TextButton(D2D1::RectF(right - 88.0f, bar.top + 5.0f, right, bar.bottom - 5.0f), L"그대로 두기", CMD_DISK_KEEP, 0);
+    right -= 94.0f;
+    ui.TextButton(D2D1::RectF(right - 80.0f, bar.top + 5.0f, right, bar.bottom - 5.0f), L"다시 읽기", CMD_DISK_RELOAD, 0, true, true);
+    canvas.PopClip();
 }
 
 void CFilePage::DrawLine()
@@ -351,8 +411,17 @@ void CFilePage::OnContextMenu(float x, float y)
     HMENU menu = CreatePopupMenu();
     AddItem(menu, CMD_COPY_RIGHT, L"이 차이를 오른쪽으로 복사\tAlt+→", IsEnabled(CMD_COPY_RIGHT));
     AddItem(menu, CMD_COPY_LEFT, L"이 차이를 왼쪽으로 복사\tAlt+←", IsEnabled(CMD_COPY_LEFT));
-    AddItem(menu, CMD_COPY_ROWS_RIGHT, L"고른 줄만 오른쪽으로 복사", IsEnabled(CMD_COPY_ROWS_RIGHT));
-    AddItem(menu, CMD_COPY_ROWS_LEFT, L"고른 줄만 왼쪽으로 복사", IsEnabled(CMD_COPY_ROWS_LEFT));
+
+    int begin = 0;
+    int end = 0;
+    std::wstring lines = L"이 줄만";
+    m_view.GetSelectedRows(begin, end);
+    if (m_view.HasSelection() && end - begin > 1)
+    {
+        lines = L"고른 " + std::to_wstring(end - begin) + L"줄만";
+    }
+    AddItem(menu, CMD_COPY_ROWS_RIGHT, (lines + L" 오른쪽으로 복사\tAlt+Shift+→").c_str(), IsEnabled(CMD_COPY_ROWS_RIGHT));
+    AddItem(menu, CMD_COPY_ROWS_LEFT, (lines + L" 왼쪽으로 복사\tAlt+Shift+←").c_str(), IsEnabled(CMD_COPY_ROWS_LEFT));
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AddItem(menu, CMD_CUT, L"잘라내기\tCtrl+X", IsEnabled(CMD_CUT));
     AddItem(menu, CMD_COPY, L"복사\tCtrl+C", true);
@@ -384,10 +453,12 @@ bool CFilePage::OnKey(WPARAM key, bool control, bool shift)
 {
     EditState before = GetEditState();
 
+    int revision = m_document.GetRevision();
     if (!HandleKey(key, control, shift))
     {
         return false;
     }
+    m_caretMoved = revision == m_document.GetRevision();
     RedrawAfter(before);
     return true;
 }
@@ -416,6 +487,7 @@ bool CFilePage::HandleKey(WPARAM key, bool control, bool shift)
 
 void CFilePage::OnChar(wchar_t c)
 {
+    m_caretMoved = false;
     if (c < L' ' && c != L'\r' && c != L'\t')
     {
         return;
@@ -478,6 +550,16 @@ void CFilePage::OnIdle()
         m_document.CompareNow();
         m_compareTime = m_document.GetCompareTime();
         AfterChange();
+    }
+    if (m_caretMoved)
+    {
+        std::wstring before = m_view.GetSymbol();
+        m_caretMoved = false;
+        m_view.MarkSymbol();
+        if (before != m_view.GetSymbol())
+        {
+            m_host.Redraw();
+        }
     }
 }
 
@@ -605,7 +687,15 @@ void CFilePage::CopyRows(Side from)
     m_document.CompareNow();
     m_view.Update();
     m_view.GetSelectedRows(begin, end);
+
+    bool single = !m_view.HasSelection();
     m_document.CopyRows(begin, end, from);
+    m_view.Update();
+    if (single)
+    {
+        // 다음 다른 줄로 옮겨 두면 같은 단추를 이어 눌러 한 줄씩 합칠 수 있다
+        m_view.GoToDifferentRow(begin);
+    }
 }
 
 // 한쪽 줄을 고른 뒤 반대쪽 줄에서 다시 부르면 둘을 맞춘다
@@ -753,6 +843,7 @@ bool CFilePage::SaveSide(Side side)
     }
     m_recoveryRevision = -1;
     UpdateRecovery();
+    UpdateDiskState();
     m_host.SetMessage(L"저장했습니다  " + file.GetPath());
     return true;
 }
@@ -800,57 +891,64 @@ bool CFilePage::CanClose()
     return answer == IDNO;
 }
 
-// 창으로 돌아왔을 때 다른 프로그램이 파일을 바꿨는지 확인한다
-void CFilePage::OnActivate()
+// 디스크의 파일이 읽어 둔 것과 다른지 다시 확인하고, 알림 줄이 나오거나 사라지면 자리를 맞춘다
+void CFilePage::UpdateDiskState()
 {
-    bool changed = false;
+    bool before = m_changed[SIDE_LEFT] || m_changed[SIDE_RIGHT];
+
+    for (int i = SIDE_LEFT; i < SIDE_COUNT; ++i)
+    {
+        Side side = static_cast<Side>(i);
+        m_changed[side] = m_document.IsOpen(side) && m_document.GetFile(side).IsChangedOnDisk();
+    }
+
+    bool after = m_changed[SIDE_LEFT] || m_changed[SIDE_RIGHT];
+    if (after && !before && m_host.GetSettings().motion != MOTION_OFF)
+    {
+        m_noticeAnim.Start(-NOTICE_HEIGHT, 0.0f, 360.0f, EASE_SPRING);
+    }
+    if (after != before)
+    {
+        SetRect(m_rect);
+    }
+    if (after || before)
+    {
+        m_host.Redraw();
+    }
+}
+
+// 다른 프로그램이 아직 저장하는 중이면 잠깐 읽을 수 없다. 조금 기다리며 다시 해 본다.
+bool CFilePage::ReloadChanged()
+{
     std::wstring error;
+    bool loaded = m_document.Reload(error);
 
-    // 질문 창을 닫으면 창이 다시 활성화되어 또 불리므로 겹치지 않게 막는다
-    if (m_asking || GetTickCount64() - m_askedTime < ASK_AGAIN)
+    for (int i = 0; i < RELOAD_TRIES && !loaded; ++i)
     {
-        return;
+        Sleep(100);
+        loaded = m_document.Reload(error);
     }
-    for (int side = SIDE_LEFT; side < SIDE_COUNT; ++side)
+    if (loaded)
     {
-        if (m_document.IsOpen(static_cast<Side>(side)) && m_document.GetFile(static_cast<Side>(side)).IsChangedOnDisk())
-        {
-            changed = true;
-        }
-    }
-    if (!changed)
-    {
-        return;
-    }
-
-    m_asking = true;
-    std::wstring text = L"다른 프로그램이 파일을 바꿨습니다. 다시 읽을까요?\n" + GetTitle();
-    if (IsModified())
-    {
-        text += L"\n저장하지 않은 변경은 사라집니다.";
-    }
-    if (MessageBoxW(m_host.GetWindow(), text.c_str(), L"AdvancedMerge", MB_YESNO | MB_ICONQUESTION) == IDYES)
-    {
-        // 다른 프로그램이 아직 저장하는 중이면 잠깐 읽을 수 없다. 조금 기다리며 다시 해 본다.
-        bool loaded = m_document.Reload(error);
-        for (int i = 0; i < RELOAD_TRIES && !loaded; ++i)
-        {
-            Sleep(100);
-            loaded = m_document.Reload(error);
-        }
-        if (!loaded)
-        {
-            m_host.ShowError(error + L"\n지금은 앞서 읽은 내용을 그대로 보여 줍니다.");
-        }
+        m_host.SetMessage(L"다른 프로그램이 저장한 내용을 다시 읽었습니다");
         AfterChange();
     }
     else
     {
-        m_document.GetFile(SIDE_LEFT).RememberDiskTime();
-        m_document.GetFile(SIDE_RIGHT).RememberDiskTime();
+        m_host.SetMessage(L"바뀐 파일을 아직 읽을 수 없습니다. 앞서 읽은 내용을 그대로 보여 줍니다");
     }
-    m_asking = false;
-    m_askedTime = GetTickCount64();
+    UpdateDiskState();
+    return loaded;
+}
+
+// 창으로 돌아왔거나, 옆에 띄워 둔 동안 다른 프로그램이 파일을 바꿨을 때 불린다
+void CFilePage::OnActivate()
+{
+    UpdateDiskState();
+    if ((m_changed[SIDE_LEFT] || m_changed[SIDE_RIGHT]) && m_host.GetSettings().autoReload && !IsModified())
+    {
+        ReloadChanged();
+    }
 }
 
 void CFilePage::SetFind(const std::wstring& text, const FindOptions& options)
@@ -947,9 +1045,10 @@ bool CFilePage::IsEnabled(int command) const
     case CMD_COPY_ALL_RIGHT:
     case CMD_COPY_MINOR_LEFT:
     case CMD_COPY_MINOR_RIGHT:
+        return both && !m_document.GetHunks().empty();
     case CMD_COPY_ROWS_LEFT:
     case CMD_COPY_ROWS_RIGHT:
-        return both && !m_document.GetHunks().empty();
+        return both && m_view.CanCopyRows();
     case CMD_REPORT:
     case CMD_PIN_LINE:
     case CMD_CLEAR_PINS:
@@ -966,6 +1065,9 @@ bool CFilePage::IsEnabled(int command) const
     case CMD_SWAP:
     case CMD_RELOAD:
     case CMD_ENCODING:
+    case CMD_DISK_RELOAD:
+    case CMD_DISK_KEEP:
+    case CMD_DISK_AUTO:
         return true;
     default:
         return false;
@@ -1143,7 +1245,21 @@ bool CFilePage::OnCommand(int command, int value)
         std::swap(m_names[SIDE_LEFT], m_names[SIDE_RIGHT]);
         m_view.Update();
         m_view.SetCaret(GetOther(side), m_view.GetCaret(), false);
+        std::swap(m_changed[SIDE_LEFT], m_changed[SIDE_RIGHT]);
+        m_view.StartSwap();
         break;
+    case CMD_DISK_AUTO:
+        m_host.GetSettings().autoReload = true;
+        ReloadChanged();
+        return true;
+    case CMD_DISK_RELOAD:
+        ReloadChanged();
+        return true;
+    case CMD_DISK_KEEP:
+        m_document.GetFile(SIDE_LEFT).RememberDiskTime();
+        m_document.GetFile(SIDE_RIGHT).RememberDiskTime();
+        UpdateDiskState();
+        return true;
     case CMD_RELOAD:
         if (!CanClose())
         {
@@ -1153,6 +1269,7 @@ bool CFilePage::OnCommand(int command, int value)
         {
             m_host.ShowError(error);
         }
+        UpdateDiskState();
         break;
     case CMD_ENCODING:
         ChooseEncoding(static_cast<Side>(value));
@@ -1192,6 +1309,15 @@ std::wstring CFilePage::GetIssueText() const
     if (ignored > 0)
     {
         text += L"   무시한 차이 " + std::to_wstring(ignored) + L"곳";
+    }
+    if (!m_view.GetSymbol().empty())
+    {
+        std::wstring name = m_view.GetSymbol();
+        if (m_view.IsFunctionSymbol())
+        {
+            name += L"()";
+        }
+        text += L"   " + name + L"  왼쪽 " + std::to_wstring(m_view.GetSymbolCount(SIDE_LEFT)) + L", 오른쪽 " + std::to_wstring(m_view.GetSymbolCount(SIDE_RIGHT));
     }
     return text;
 }

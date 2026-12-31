@@ -70,6 +70,7 @@ private:
     std::vector<Row> m_rows;
     std::vector<std::vector<std::wstring>> m_results;
     float m_scroll = 0.0f;
+    CSmoothScroll m_motion;
     int m_current = -1;
     bool m_modified = false;
     bool m_saved = false;

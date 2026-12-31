@@ -79,9 +79,12 @@
     <ClCompile Include="src\view\Ui.cpp" />
     <ClCompile Include="src\app\CrashLog.cpp" />
     <ClCompile Include="src\app\Dialogs.cpp" />
+    <ClCompile Include="src\app\DiskWatch.cpp" />
     <ClCompile Include="src\view\Canvas.cpp" />
     <ClCompile Include="src\view\CompareView.cpp" />
     <ClCompile Include="src\view\FolderView.cpp" />
+    <ClCompile Include="src\view\Logo.cpp" />
+    <ClCompile Include="src\view\Motion.cpp" />
     <ClCompile Include="src\view\Theme.cpp" />
     <ClCompile Include="src\app\Main.cpp" />
     <ClCompile Include="src\app\MainWindow.cpp" />
@@ -113,6 +116,9 @@
     <ClInclude Include="src\view\Canvas.h" />
     <ClInclude Include="src\view\CompareView.h" />
     <ClInclude Include="src\view\FolderView.h" />
+    <ClInclude Include="src\app\DiskWatch.h" />
+    <ClInclude Include="src\view\Logo.h" />
+    <ClInclude Include="src\view\Motion.h" />
     <ClInclude Include="src\view\Theme.h" />
     <ClInclude Include="src\app\MainWindow.h" />
     <ClInclude Include="src\app\Settings.h" />

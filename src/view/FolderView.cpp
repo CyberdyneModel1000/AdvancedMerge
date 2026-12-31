@@ -50,6 +50,7 @@ void CFolderView::Reset()
     m_closed.clear();
     m_selected.clear();
     m_scroll = 0.0f;
+    m_motion.Stop();
     BuildItems();
 }
 
@@ -254,8 +255,14 @@ void CFolderView::LimitScroll()
 
 void CFolderView::ScrollBy(float rows)
 {
-    m_scroll += rows * m_settings.GetLineHeight();
+    float wanted = m_scroll + rows * m_settings.GetLineHeight();
+
+    m_scroll = wanted;
     LimitScroll();
+    if (m_settings.motion == MOTION_FULL && GetMaxScroll() > 0.0f)
+    {
+        m_motion.Kick(wanted - m_scroll);
+    }
 }
 
 void CFolderView::ScrollPage(int direction)
@@ -359,7 +366,7 @@ int CFolderView::FindItemAt(float x, float y) const
         return -1;
     }
 
-    int item = static_cast<int>((y - m_rect.top - HEADER_HEIGHT + m_scroll) / m_settings.GetLineHeight());
+    int item = static_cast<int>((y - m_rect.top - HEADER_HEIGHT + m_shownScroll) / m_settings.GetLineHeight());
     if (item >= static_cast<int>(m_items.size()))
     {
         return -1;
@@ -412,6 +419,7 @@ bool CFolderView::OnMouseMove(float, float y, bool pressed)
 
     float top = m_rect.top + HEADER_HEIGHT;
     m_scroll = (y - top) / (m_rect.bottom - top) * GetMaxScroll();
+    m_motion.Follow();
     LimitScroll();
     return true;
 }
@@ -480,12 +488,17 @@ void CFolderView::Draw()
     D2D1_RECT_F header = D2D1::RectF(m_rect.left, m_rect.top, m_rect.right, m_rect.top + HEADER_HEIGHT);
     D2D1_RECT_F body = D2D1::RectF(m_rect.left, header.bottom, m_rect.right, m_rect.bottom);
 
+    m_shownScroll = m_motion.Step(m_scroll, body.bottom - body.top, m_settings.motion);
+    if (m_motion.IsMoving())
+    {
+        m_canvas.RequestFrame();
+    }
     m_canvas.FillRect(m_rect, theme.background);
 
     m_canvas.PushClip(body);
-    for (size_t i = static_cast<size_t>(m_scroll / lineHeight); i < m_items.size(); ++i)
+    for (size_t i = static_cast<size_t>(std::max(0.0f, m_shownScroll) / lineHeight); i < m_items.size(); ++i)
     {
-        float top = body.top + i * lineHeight - m_scroll;
+        float top = body.top + i * lineHeight - m_shownScroll;
         if (top > body.bottom)
         {
             break;
@@ -517,7 +530,7 @@ void CFolderView::Draw()
     {
         float height = body.bottom - body.top;
         float bar = std::max(24.0f, height * height / (height + maxScroll));
-        float top = body.top + m_scroll / maxScroll * (height - bar);
+        float top = body.top + std::clamp(m_shownScroll, 0.0f, maxScroll) / maxScroll * (height - bar);
         m_canvas.FillRound(D2D1::RectF(m_rect.right - 9.0f, top + 2.0f, m_rect.right - 3.0f, top + bar - 2.0f), 3.0f, theme.border);
     }
 }

@@ -39,7 +39,9 @@ static const char* const ICONS[ICON_COUNT] =
     "3,8.5 6.5,12 13,4.5",
     "2,4 3,4;5,4 14,4;2,8 3,8;5,8 14,8;2,12 3,12;5,12 14,12",
     "8,2 8,10;4.5,6.5 8,10 11.5,6.5;3,13.5 13,13.5",
-    "8,11 8,3;4.5,6.5 8,3 11.5,6.5;3,13.5 13,13.5"
+    "8,11 8,3;4.5,6.5 8,3 11.5,6.5;3,13.5 13,13.5",
+    "13.5,8 2.5,8;5.5,5 2.5,8 5.5,11;8.5,3 13.5,3;8.5,13 13.5,13",
+    "2.5,8 13.5,8;10.5,5 13.5,8 10.5,11;2.5,3 7.5,3;2.5,13 7.5,13"
 };
 
 static bool IsInside(const D2D1_RECT_F& rect, float x, float y)
@@ -61,10 +63,26 @@ const Theme& CUi::GetTheme() const
     return m_settings.GetTheme();
 }
 
+MotionLevel CUi::GetMotion() const
+{
+    return m_settings.motion;
+}
+
 void CUi::Begin()
 {
+    const size_t MAX_HOVERS = 64;
+    double now = GetMotionTime();
+
     m_shown.swap(m_hits);
     m_hits.clear();
+    m_elapsed = static_cast<float>(std::min(40.0, now - m_drawTime));
+    m_drawTime = now;
+
+    // 사라진 단추의 기록이 쌓이지 않게 한다
+    if (m_hovers.size() > MAX_HOVERS)
+    {
+        m_hovers.clear();
+    }
 }
 
 void CUi::SetMouse(float x, float y)
@@ -158,34 +176,269 @@ void CUi::Icon(IconId icon, float x, float y, UINT32 color, float width)
     }
 }
 
-static UINT32 GetDisabledColor(const Theme& theme)
+static bool IsSameRect(const D2D1_RECT_F& a, const D2D1_RECT_F& b)
 {
-    if (theme.dark)
+    return std::abs(a.left - b.left) < 1.0f && std::abs(a.top - b.top) < 1.0f && std::abs(a.right - b.right) < 1.0f && std::abs(a.bottom - b.bottom) < 1.0f;
+}
+
+void CUi::SetToolBar(bool isToolBar)
+{
+    m_isToolBar = isToolBar;
+}
+
+bool CUi::IsDarkTool() const
+{
+    return m_isToolBar && GetTheme().toolMuted != NO_COLOR;
+}
+
+UINT32 CUi::GetTextColor() const
+{
+    if (m_isToolBar)
+    {
+        return GetTheme().toolText;
+    }
+    return GetTheme().text;
+}
+
+UINT32 CUi::GetDisabledColor() const
+{
+    if (IsDarkTool())
+    {
+        return GetTheme().toolMuted;
+    }
+    if (GetTheme().dark)
     {
         return 0x6D6D6D;
     }
     return 0xA0A0A0;
 }
 
+float CUi::GetHover(const D2D1_RECT_F& rect)
+{
+    const float FADE_TIME = 110.0f;
+    bool hot = IsHot(rect);
+
+    if (m_settings.motion == MOTION_OFF)
+    {
+        return static_cast<float>(hot);
+    }
+    for (size_t i = 0; i < m_hovers.size(); ++i)
+    {
+        Hover& hover = m_hovers[i];
+        if (!IsSameRect(hover.rect, rect))
+        {
+            continue;
+        }
+        if (hot)
+        {
+            hover.value = std::min(1.0f, hover.value + m_elapsed / FADE_TIME);
+        }
+        else
+        {
+            hover.value = std::max(0.0f, hover.value - m_elapsed / FADE_TIME);
+        }
+
+        float value = hover.value;
+        if (value > 0.0f && value < 1.0f)
+        {
+            m_canvas.RequestFrame();
+        }
+        if (value <= 0.0f)
+        {
+            m_hovers.erase(m_hovers.begin() + i);
+        }
+        return value;
+    }
+    if (hot)
+    {
+        Hover hover;
+        hover.rect = rect;
+        hover.value = 0.15f;
+        m_hovers.push_back(hover);
+        m_canvas.RequestFrame();
+        return hover.value;
+    }
+    return 0.0f;
+}
+
+void CUi::Press(const UiHit& hit, float x, float y)
+{
+    const float RIPPLE_TIME = 560.0f;
+
+    if (m_settings.motion != MOTION_FULL)
+    {
+        return;
+    }
+    m_ripple.rect = hit.rect;
+    m_ripple.x = x;
+    m_ripple.y = y;
+    m_ripple.anim.Start(0.0f, 1.0f, RIPPLE_TIME, EASE_OUT);
+}
+
+// 누른 자리에서 퍼지는 물결. 넓어지면서 옅어지는 원 하나와, 조금 늦게 뒤따르는 고리로 그린다.
+void CUi::DrawRipple(const D2D1_RECT_F& rect, float corner)
+{
+    if (!m_ripple.anim.IsRunning() || !IsSameRect(m_ripple.rect, rect))
+    {
+        return;
+    }
+
+    float ratio = m_ripple.anim.Get();
+    float farX = std::max(m_ripple.x - rect.left, rect.right - m_ripple.x);
+    float farY = std::max(m_ripple.y - rect.top, rect.bottom - m_ripple.y);
+    float radius = std::sqrt(farX * farX + farY * farY) * 1.1f;
+    UINT32 color = GetTheme().accent;
+
+    if (IsDarkTool())
+    {
+        color = GetTheme().toolText;
+    }
+    m_canvas.PushRoundClip(rect, corner);
+    m_canvas.FillCircle(m_ripple.x, m_ripple.y, radius * ratio, color, 0.30f * (1.0f - ratio));
+    for (float delay : { 0.0f, 0.22f, 0.44f })
+    {
+        float ring = ratio - delay;
+        if (ring > 0.0f)
+        {
+            m_canvas.FrameCircle(m_ripple.x, m_ripple.y, radius * ring, color, 1.6f, 0.55f * (1.0f - ratio));
+        }
+    }
+    m_canvas.PopRoundClip();
+    m_canvas.RequestFrame();
+}
+
+void CUi::DrawShade(const D2D1_RECT_F& rect, float corner, const Shade& shade, float alpha)
+{
+    m_canvas.FillShade(rect, corner, shade.top, shade.bottom, alpha);
+    if (shade.upper == NO_COLOR)
+    {
+        return;
+    }
+
+    // 위아래 반쪽은 네모라서 둥근 모서리 밖으로 나가지 않게 잘라 낸다
+    float middle = std::floor((rect.top + rect.bottom) / 2.0f);
+    m_canvas.PushRoundClip(rect, corner);
+    m_canvas.FillShade(D2D1::RectF(rect.left, rect.top, rect.right, middle), 0.0f, shade.top, shade.upper, alpha);
+    m_canvas.FillShade(D2D1::RectF(rect.left, middle, rect.right, rect.bottom), 0.0f, shade.lower, shade.bottom, alpha);
+    m_canvas.PopRoundClip();
+}
+
+// 빛이 왼쪽 위에서 비치는 것처럼 두 겹의 선을 두른다
+void CUi::DrawBevel(const D2D1_RECT_F& rect, bool raised)
+{
+    UINT32 outerLight = 0xFFFFFF;
+    UINT32 innerLight = 0xDFDFDF;
+    UINT32 outerDark = 0x000000;
+    UINT32 innerDark = 0x808080;
+
+    if (!raised)
+    {
+        outerLight = 0x808080;
+        innerLight = 0x000000;
+        outerDark = 0xFFFFFF;
+        innerDark = 0xDFDFDF;
+    }
+    m_canvas.FillRect(D2D1::RectF(rect.left, rect.top, rect.right, rect.top + 1.0f), outerLight);
+    m_canvas.FillRect(D2D1::RectF(rect.left, rect.top, rect.left + 1.0f, rect.bottom), outerLight);
+    m_canvas.FillRect(D2D1::RectF(rect.left, rect.bottom - 1.0f, rect.right, rect.bottom), outerDark);
+    m_canvas.FillRect(D2D1::RectF(rect.right - 1.0f, rect.top, rect.right, rect.bottom), outerDark);
+    m_canvas.FillRect(D2D1::RectF(rect.left + 1.0f, rect.top + 1.0f, rect.right - 1.0f, rect.top + 2.0f), innerLight);
+    m_canvas.FillRect(D2D1::RectF(rect.left + 1.0f, rect.top + 1.0f, rect.left + 2.0f, rect.bottom - 1.0f), innerLight);
+    m_canvas.FillRect(D2D1::RectF(rect.left + 1.0f, rect.bottom - 2.0f, rect.right - 1.0f, rect.bottom - 1.0f), innerDark);
+    m_canvas.FillRect(D2D1::RectF(rect.right - 2.0f, rect.top + 1.0f, rect.right - 1.0f, rect.bottom - 1.0f), innerDark);
+}
+
+void CUi::FillBar(const D2D1_RECT_F& rect, const Shade& shade, UINT32 color)
+{
+    if (!shade.IsSet())
+    {
+        m_canvas.FillRect(rect, color);
+        return;
+    }
+    if (shade.upper == NO_COLOR)
+    {
+        m_canvas.FillShade(rect, 0.0f, shade.top, shade.bottom);
+        return;
+    }
+
+    float middle = std::floor((rect.top + rect.bottom) / 2.0f);
+    m_canvas.FillShade(D2D1::RectF(rect.left, rect.top, rect.right, middle), 0.0f, shade.top, shade.upper);
+    m_canvas.FillShade(D2D1::RectF(rect.left, middle, rect.right, rect.bottom), 0.0f, shade.lower, shade.bottom);
+}
+
+void CUi::HoverFace(const D2D1_RECT_F& rect, float corner)
+{
+    const Theme& theme = GetTheme();
+    float hover = GetHover(rect);
+
+    if (hover > 0.0f)
+    {
+        if (IsDarkTool())
+        {
+            m_canvas.FillAlpha(rect, corner, theme.toolText, 0.22f * hover);
+            m_canvas.FrameAlpha(rect, corner, theme.toolText, 1.0f, 0.55f * hover);
+        }
+        else if (theme.bevel)
+        {
+            DrawBevel(rect, true);
+        }
+        else if (theme.hoverShade.IsSet())
+        {
+            DrawShade(rect, corner, theme.hoverShade, hover);
+            m_canvas.FrameAlpha(rect, corner, theme.hoverEdge, 1.0f, hover);
+        }
+        else
+        {
+            m_canvas.FillAlpha(rect, corner, theme.hoverBack, hover);
+        }
+    }
+    DrawRipple(rect, corner);
+}
+
+void CUi::CheckedFace(const D2D1_RECT_F& rect, float corner)
+{
+    const Theme& theme = GetTheme();
+
+    if (theme.bevel)
+    {
+        m_canvas.FillRect(rect, theme.hoverBack);
+        DrawBevel(rect, false);
+        return;
+    }
+    m_canvas.FillRound(rect, corner, theme.checkedBack);
+    m_canvas.FrameRound(rect, corner, theme.checkedEdge, 1.0f);
+    DrawRipple(rect, corner);
+}
+
+void CUi::Field(const D2D1_RECT_F& rect, float corner, UINT32 back, UINT32 edge)
+{
+    m_canvas.FillRound(rect, corner, back);
+    if (GetTheme().bevel)
+    {
+        DrawBevel(rect, false);
+        return;
+    }
+    m_canvas.FrameRound(rect, corner, edge, 1.0f);
+}
+
 void CUi::IconButton(const D2D1_RECT_F& rect, IconId icon, int command, int value, const std::wstring& tip, bool enabled, bool checked)
 {
     const Theme& theme = GetTheme();
     float corner = std::min(theme.corner, 5.0f);
-    UINT32 color = theme.text;
+    UINT32 color = GetTextColor();
 
     if (!enabled)
     {
-        color = GetDisabledColor(theme);
+        color = GetDisabledColor();
     }
     else if (checked)
     {
-        m_canvas.FillRound(rect, corner, theme.checkedBack);
-        m_canvas.FrameRound(rect, corner, theme.checkedEdge, 1.0f);
+        CheckedFace(rect, corner);
         color = theme.checkedText;
     }
-    else if (IsHot(rect))
+    else
     {
-        m_canvas.FillRound(rect, corner, theme.hoverBack);
+        HoverFace(rect, corner);
     }
     Icon(icon, std::floor((rect.left + rect.right) / 2.0f - 8.0f), std::floor((rect.top + rect.bottom) / 2.0f - 8.0f), color);
     AddHit(rect, command, value, enabled, tip);
@@ -196,7 +449,7 @@ void CUi::ToolButton(float& x, float y, IconId icon, const std::wstring& text, i
     const Theme& theme = GetTheme();
     float corner = std::min(theme.corner, 5.0f);
     float width = TOOL_SIZE;
-    UINT32 color = theme.text;
+    UINT32 color = GetTextColor();
 
     if (!text.empty())
     {
@@ -210,17 +463,16 @@ void CUi::ToolButton(float& x, float y, IconId icon, const std::wstring& text, i
     D2D1_RECT_F rect = D2D1::RectF(x, y, x + width, y + TOOL_SIZE);
     if (!enabled)
     {
-        color = GetDisabledColor(theme);
+        color = GetDisabledColor();
     }
     else if (checked)
     {
-        m_canvas.FillRound(rect, corner, theme.checkedBack);
-        m_canvas.FrameRound(rect, corner, theme.checkedEdge, 1.0f);
+        CheckedFace(rect, corner);
         color = theme.checkedText;
     }
-    else if (IsHot(rect))
+    else
     {
-        m_canvas.FillRound(rect, corner, theme.hoverBack);
+        HoverFace(rect, corner);
     }
 
     float left = x + 7.0f;
@@ -253,8 +505,14 @@ void CUi::Combo(const D2D1_RECT_F& rect, const std::wstring& text, int command, 
     {
         edge = theme.accent;
     }
-    m_canvas.FillRound(rect, corner, theme.panel);
-    m_canvas.FrameRound(rect, corner, edge, 1.0f);
+
+    UINT32 back = theme.panel;
+    if (theme.bevel)
+    {
+        back = theme.background;
+    }
+    Field(rect, corner, back, edge);
+    DrawRipple(rect, corner);
     m_canvas.DrawText(text, D2D1::RectF(rect.left + 8.0f, rect.top, rect.right - 20.0f, rect.bottom), FONT_UI, 12.5f, TEXT_LEFT, theme.text);
     Icon(ICON_CHEVRON_DOWN, rect.right - 19.0f, (rect.top + rect.bottom) / 2.0f - 8.5f, theme.muted);
     AddHit(rect, command, value, true, tip);
@@ -265,23 +523,52 @@ void CUi::TextButton(const D2D1_RECT_F& rect, const std::wstring& text, int comm
     const Theme& theme = GetTheme();
     float corner = std::min(theme.corner, 6.0f);
     UINT32 color = theme.text;
+    UINT32 edge = theme.border;
 
     if (!enabled)
     {
-        color = GetDisabledColor(theme);
+        color = GetDisabledColor();
     }
-    else if (primary)
+    if (theme.bevel)
+    {
+        m_canvas.FillRect(rect, theme.panel);
+        DrawBevel(rect, true);
+        DrawRipple(rect, 0.0f);
+    }
+    else if (theme.buttonShade.IsSet())
+    {
+        const Shade* shade = &theme.buttonShade;
+        edge = theme.buttonEdge;
+        if (primary && enabled)
+        {
+            shade = &theme.primaryShade;
+            edge = theme.primaryEdge;
+        }
+        if (!enabled)
+        {
+            edge = theme.border;
+        }
+        DrawShade(rect, corner, *shade, 1.0f);
+        m_canvas.FrameRound(rect, corner, edge, 1.0f);
+        if (enabled)
+        {
+            HoverFace(rect, corner);
+        }
+    }
+    else if (primary && enabled)
     {
         m_canvas.FillRound(rect, corner, theme.accent);
+        m_canvas.FillAlpha(rect, corner, theme.accentText, 0.14f * GetHover(rect));
+        DrawRipple(rect, corner);
         color = theme.accentText;
     }
-    else if (IsHot(rect))
+    else
     {
-        m_canvas.FillRound(rect, corner, theme.hoverBack);
-    }
-    if (!primary || !enabled)
-    {
-        m_canvas.FrameRound(rect, corner, theme.border, 1.0f);
+        if (enabled)
+        {
+            HoverFace(rect, corner);
+        }
+        m_canvas.FrameRound(rect, corner, edge, 1.0f);
     }
     m_canvas.DrawText(text, rect, FONT_UI, 12.5f, TEXT_CENTER, color);
     AddHit(rect, command, value, enabled, std::wstring());
@@ -358,8 +645,14 @@ void CGrid::Limit()
 
 void CGrid::Scroll(float rowCount)
 {
-    m_scroll += rowCount * GRID_ROW;
+    float wanted = m_scroll + rowCount * GRID_ROW;
+
+    m_scroll = wanted;
     Limit();
+    if (GetMaxScroll() > 0.0f)
+    {
+        m_motion.Kick(wanted - m_scroll);
+    }
 }
 
 void CGrid::ShowSelected()
@@ -377,7 +670,7 @@ void CGrid::ShowSelected()
 
 float CGrid::GetRowTop(int row) const
 {
-    float top = m_rect.top - m_scroll + row * GRID_ROW;
+    float top = m_rect.top - m_shownScroll + row * GRID_ROW;
     if (m_hasHeader)
     {
         top += GRID_HEADER;
@@ -412,6 +705,7 @@ bool CGrid::OnMouseMove(float y, bool pressed)
         return false;
     }
     m_scroll = (y - m_rect.top - GRID_HEADER) / (m_rect.bottom - m_rect.top - GRID_HEADER) * GetMaxScroll();
+    m_motion.Follow();
     Limit();
     return true;
 }
@@ -441,6 +735,11 @@ void CGrid::Draw(CUi& ui, const D2D1_RECT_F& rect, int command)
         }
     }
     Limit();
+    m_shownScroll = m_motion.Step(m_scroll, rect.bottom - rect.top, ui.GetMotion());
+    if (m_motion.IsMoving())
+    {
+        canvas.RequestFrame();
+    }
 
     float rest = std::max(60.0f, rect.right - rect.left - GRID_BAR - fixed);
     for (const GridColumn& column : columns)
@@ -461,6 +760,10 @@ void CGrid::Draw(CUi& ui, const D2D1_RECT_F& rect, int command)
     canvas.FillRect(rect, theme.background);
     if (m_hasHeader)
     {
+        if (theme.headShade.IsSet())
+        {
+            ui.FillBar(D2D1::RectF(rect.left, top, rect.right, top + GRID_HEADER), theme.headShade, theme.background);
+        }
         for (size_t c = 0; c < columns.size(); ++c)
         {
             canvas.DrawText(columns[c].title, D2D1::RectF(lefts[c] + 8.0f, top, lefts[c + 1], top + GRID_HEADER), FONT_UI, 12.0f, TEXT_LEFT, theme.muted);
@@ -471,10 +774,10 @@ void CGrid::Draw(CUi& ui, const D2D1_RECT_F& rect, int command)
     }
 
     canvas.PushClip(D2D1::RectF(rect.left, top, rect.right, rect.bottom));
-    for (size_t i = static_cast<size_t>(m_scroll / GRID_ROW); i < rows.size(); ++i)
+    for (size_t i = static_cast<size_t>(std::max(0.0f, m_shownScroll) / GRID_ROW); i < rows.size(); ++i)
     {
         const GridRow& row = rows[i];
-        float y = top + i * GRID_ROW - m_scroll;
+        float y = top + i * GRID_ROW - m_shownScroll;
         D2D1_RECT_F line = D2D1::RectF(rect.left, y, rect.right - GRID_BAR, y + GRID_ROW);
 
         if (y > rect.bottom)
@@ -523,9 +826,10 @@ void CGrid::Draw(CUi& ui, const D2D1_RECT_F& rect, int command)
     float maxScroll = GetMaxScroll();
     if (maxScroll > 0.0f)
     {
+        float shown = std::clamp(m_shownScroll, 0.0f, maxScroll);
         float height = rect.bottom - top;
         float bar = std::max(20.0f, height * height / (height + maxScroll));
-        float at = top + m_scroll / maxScroll * (height - bar);
+        float at = top + shown / maxScroll * (height - bar);
         canvas.FillRound(D2D1::RectF(rect.right - 9.0f, at + 2.0f, rect.right - 3.0f, at + bar - 2.0f), 3.0f, theme.border);
     }
     canvas.PopClip();

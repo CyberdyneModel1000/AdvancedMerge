@@ -211,6 +211,17 @@ void CMergePage::Draw()
     D2D1_RECT_F body = D2D1::RectF(m_rect.left, m_rect.top + HEADER_HEIGHT, m_rect.right, m_rect.bottom);
     std::wstring names[COLUMN_COUNT] = { m_merge.GetFile(SIDE_LEFT).GetPath(), m_output, m_merge.GetFile(SIDE_RIGHT).GetPath() };
 
+    // 고치는 칸은 실제 스크롤 자리에 놓이므로, 칸이 열려 있는 동안에는 움직이지 않는다
+    if (m_edit != nullptr)
+    {
+        m_motion.Follow();
+    }
+    float scroll = m_motion.Step(m_scroll, body.bottom - body.top, ui.GetMotion());
+    if (m_motion.IsMoving())
+    {
+        canvas.RequestFrame();
+    }
+
     canvas.FillRect(m_rect, theme.background);
     canvas.FillRect(D2D1::RectF(m_rect.left, m_rect.top, m_rect.right, body.top), theme.panel);
     for (int c = 0; c < COLUMN_COUNT; ++c)
@@ -225,11 +236,11 @@ void CMergePage::Draw()
     }
 
     canvas.PushClip(body);
-    for (size_t i = static_cast<size_t>(m_scroll / lineHeight); i < m_rows.size(); ++i)
+    for (size_t i = static_cast<size_t>(std::max(0.0f, scroll) / lineHeight); i < m_rows.size(); ++i)
     {
         const Row& row = m_rows[i];
         const MergeChunk& chunk = chunks[row.chunk];
-        float top = body.top + i * lineHeight - m_scroll;
+        float top = body.top + i * lineHeight - scroll;
         float bottom = top + lineHeight;
         if (top > body.bottom)
         {
@@ -390,7 +401,7 @@ void CMergePage::Draw()
     if (maxScroll > 0.0f)
     {
         float bar = std::max(20.0f, height * height / (height + maxScroll));
-        float y = body.top + m_scroll / maxScroll * (height - bar);
+        float y = body.top + std::clamp(scroll, 0.0f, maxScroll) / maxScroll * (height - bar);
         canvas.FrameRound(D2D1::RectF(m_rect.right - BAR_WIDTH + 1.0f, y, m_rect.right - 1.0f, y + bar), 3.0f, theme.accent, 1.5f);
     }
 }
@@ -422,6 +433,7 @@ bool CMergePage::OnMouseMove(float, float y, bool pressed)
     }
     float top = m_rect.top + HEADER_HEIGHT;
     m_scroll = (y - top) / (m_rect.bottom - top) * GetMaxScroll();
+    m_motion.Follow();
     Limit();
     return true;
 }
@@ -434,8 +446,14 @@ void CMergePage::OnMouseUp()
 void CMergePage::OnWheel(float notches, bool)
 {
     EndEdit(true);
-    m_scroll -= notches * 3.0f * m_host.GetSettings().GetLineHeight();
+    float wanted = m_scroll - notches * 3.0f * m_host.GetSettings().GetLineHeight();
+
+    m_scroll = wanted;
     Limit();
+    if (GetMaxScroll() > 0.0f)
+    {
+        m_motion.Kick(wanted - m_scroll);
+    }
 }
 
 bool CMergePage::OnKey(WPARAM key, bool, bool)

@@ -85,5 +85,9 @@ private:
     std::vector<std::wstring> m_include;
     std::vector<std::wstring> m_exclude;
     float m_scroll = 0.0f;
+
+    // 지금 화면에 보이는 스크롤 위치
+    float m_shownScroll = 0.0f;
+    CSmoothScroll m_motion;
     bool m_dragBar = false;
 };

@@ -498,17 +498,266 @@ static Theme MakeRounded()
     return t;
 }
 
-static Theme MakeClassic()
+// 옛 Visual Studio 의 글자색. 밝은 바탕의 옛 운영체제 테마가 함께 쓴다.
+static Theme MakeRetroBase()
 {
     Theme t = MakeLight();
 
-    t.name = L"고전 데스크톱";
+    t.background = 0xFFFFFF;
+    t.text = 0x000000;
+    t.keyword = 0x0000FF;
+    t.string = 0xA31515;
+    t.comment = 0x008000;
+    t.number = 0x000000;
+    t.lineNumber = 0x6D6D6D;
+    return t;
+}
+
+static Theme MakeWindows95()
+{
+    Theme t = MakeRetroBase();
+
+    t.name = L"Windows 95";
+    t.bevel = true;
     t.corner = 0.0f;
-    t.lineHeight = 18.0f;
-    t.bar = 0xE4E4E4;
-    t.panel = 0xE4E4E4;
-    t.border = 0xA5A5A5;
-    t.accent = 0x10418C;
+    t.bar = 0xD4D4D4;
+    t.panel = 0xC0C0C0;
+    t.toolBack = 0xC0C0C0;
+    t.tabBack = 0xFFFFFF;
+    t.statusBack = 0xC0C0C0;
+    t.statusText = 0x000000;
+    t.hoverBack = 0xD8D8D8;
+    t.muted = 0x404040;
+    t.border = 0x808080;
+    t.accent = 0x000080;
+    t.accentText = 0xFFFFFF;
+    t.gap = 0xD8D8D8;
+    t.caption = 0x000080;
+    t.captionText = 0xFFFFFF;
+    return t;
+}
+
+static Theme MakeWindowsXp()
+{
+    Theme t = MakeRetroBase();
+
+    t.name = L"Windows XP";
+    t.corner = 3.0f;
+    t.bar = 0xF3F1E7;
+    t.panel = 0xECE9D8;
+    t.toolBack = 0xECE9D8;
+    t.tabBack = 0xFFFFFF;
+    t.statusBack = 0xECE9D8;
+    t.statusText = 0x000000;
+    t.hoverBack = 0xF6F5EE;
+    t.muted = 0x5C5A50;
+    t.border = 0xACA899;
+    t.accent = 0x316AC5;
+    t.accentText = 0xFFFFFF;
+    t.gap = 0xE3E0D0;
+    t.caption = 0x0053EE;
+    t.captionText = 0xFFFFFF;
+    t.toolShade = { 0xF8F7F1, NO_COLOR, NO_COLOR, 0xE3DFCB };
+    t.headShade = { 0xFBFAF4, NO_COLOR, NO_COLOR, 0xE8E4D3 };
+    t.tabShade = { 0xFFFFFF, NO_COLOR, NO_COLOR, 0xFFFFFF };
+    t.buttonShade = { 0xFFFFFF, NO_COLOR, NO_COLOR, 0xECEBE6 };
+    t.buttonEdge = 0x003C74;
+    t.hoverShade = { 0xFFFFFF, NO_COLOR, NO_COLOR, 0xFCE8BE };
+    t.hoverEdge = 0xF8B330;
+    t.primaryShade = { 0xFFFFFF, NO_COLOR, NO_COLOR, 0xCEE7FF };
+    t.primaryEdge = 0x003C74;
+    t.checkedBack = 0xE2E1D6;
+    t.checkedEdge = 0x9D9DA1;
+    return t;
+}
+
+// 도구 모음이 짙은 청록 유리인 화면
+static Theme MakeWindowsVista()
+{
+    Theme t = MakeRetroBase();
+
+    t.name = L"Windows Vista";
+    t.corner = 3.0f;
+    t.bar = 0xEEF3FA;
+    t.panel = 0xF0F0F0;
+    t.toolBack = 0xB8CEE6;
+    t.tabBack = 0xFFFFFF;
+    t.statusBack = 0xF1F1F1;
+    t.statusText = 0x000000;
+    t.hoverBack = 0xE8F0FC;
+    t.muted = 0x4C607A;
+    t.border = 0xA9B4C4;
+    t.accent = 0x3399FF;
+    t.accentText = 0xFFFFFF;
+    t.gap = 0xE6EAF0;
+    t.caption = 0xB0C8E1;
+    t.captionText = 0x000000;
+    t.menuShade = { 0xB8CEE6, NO_COLOR, NO_COLOR, 0xACC6E0 };
+    t.toolShade = { 0x83ADC4, 0x5090AC, 0x156387, 0x2F7E8D };
+    t.toolText = 0xFFFFFF;
+    t.toolMuted = 0x9CC3D2;
+    t.statusShade = { 0xF1F1F1, NO_COLOR, NO_COLOR, 0xE6E6E6 };
+    t.headShade = { 0xFFFFFF, 0xFFFFFF, 0xF7F8FA, 0xF1F2F4 };
+    t.buttonShade = { 0xF2F2F2, 0xEBEBEB, 0xDDDDDD, 0xCFCFCF };
+    t.buttonEdge = 0x707070;
+    t.hoverShade = { 0xEAF6FD, 0xD9F0FC, 0xBEE6FD, 0xA7D9F5 };
+    t.hoverEdge = 0x3C7FB1;
+    t.primaryShade = { 0xE5F4FC, 0xC4E5F6, 0x98D1EF, 0x68B3DB };
+    t.primaryEdge = 0x2C628B;
+    t.checkedBack = 0xD6E9FB;
+    t.checkedEdge = 0x7DA2CE;
+    return t;
+}
+
+static Theme MakeWindows7()
+{
+    Theme t = MakeWindowsVista();
+
+    t.name = L"Windows 7";
+    t.bar = 0xEAF2FB;
+    t.panel = 0xF1F5FB;
+    t.toolBack = 0xBAD2EE;
+    t.border = 0xB6C6DA;
+    t.caption = 0xBAD2EE;
+    t.menuShade = { 0xC8DAF0, 0xB2CAE8, 0xB2CAE8, 0xBAD2F0 };
+    t.toolShade = { 0xFAFCFE, NO_COLOR, NO_COLOR, 0xE6F0FA };
+    t.toolText = NO_COLOR;
+    t.toolMuted = NO_COLOR;
+    t.statusShade = { 0xF5F9FD, NO_COLOR, NO_COLOR, 0xE7EFF8 };
+    return t;
+}
+
+// 물방울 같은 파란 단추와 은색 막대를 쓰던 시절의 macOS
+static Theme MakeAqua()
+{
+    Theme t = MakeRetroBase();
+
+    t.name = L"macOS 아쿠아";
+    t.corner = 9.0f;
+    t.bar = 0xF0F0F0;
+    t.panel = 0xE8ECF1;
+    t.toolBack = 0xE4E4E4;
+    t.tabBack = 0xFFFFFF;
+    t.statusBack = 0xDCDCDC;
+    t.statusText = 0x202020;
+    t.hoverBack = 0xDCE8F7;
+    t.muted = 0x5A5A5A;
+    t.border = 0xB4B4B4;
+    t.accent = 0x2F7DE1;
+    t.accentText = 0xFFFFFF;
+    t.gap = 0xE6E8EC;
+    t.caption = 0xE8E8E8;
+    t.captionText = 0x202020;
+    t.menuShade = { 0xFFFFFF, 0xF4F4F4, 0xEAEAEA, 0xF2F2F2 };
+    t.toolShade = { 0xEDEDED, NO_COLOR, NO_COLOR, 0xC9C9C9 };
+    t.statusShade = { 0xE9E9E9, NO_COLOR, NO_COLOR, 0xCBCBCB };
+    t.headShade = { 0xFDFDFD, 0xF1F1F1, 0xE4E4E4, 0xF6F6F6 };
+    t.buttonShade = { 0xFFFFFF, 0xF3F3F3, 0xE2E2E2, 0xFAFAFA };
+    t.buttonEdge = 0x8E8E8E;
+    t.hoverShade = { 0xF3F9FF, 0xD9EBFD, 0xBBDBFB, 0xE4F3FF };
+    t.hoverEdge = 0x6F9FD6;
+    t.primaryShade = { 0xD5E9FD, 0x7DB8F2, 0x4A9AEC, 0xA9E1FF };
+    t.primaryEdge = 0x2A5FA8;
+    t.checkedBack = 0xCFE3FA;
+    t.checkedEdge = 0x6F9FD6;
+    return t;
+}
+
+static Theme MakeNordic()
+{
+    Theme t = MakeLight();
+
+    t.name = L"Nordic Frost";
+    t.corner = 10.0f;
+    t.background = 0xF7F8FB;
+    t.bar = 0xEAEEF4;
+    t.panel = 0xECEFF4;
+    t.toolBack = 0xE2E7EF;
+    t.text = 0x2E3440;
+    t.muted = 0x677184;
+    t.border = 0xD3DAE6;
+    t.accent = 0x4C709B;
+    t.accentText = 0xFFFFFF;
+    t.gap = 0xE3E8F0;
+    t.keyword = 0x4C709B;
+    t.string = 0x9A5B3A;
+    t.comment = 0x5F7F62;
+    t.number = 0x86598A;
+    return t;
+}
+
+static Theme MakeSand()
+{
+    Theme t = MakeLight();
+
+    t.name = L"Warm Sand";
+    t.corner = 10.0f;
+    t.background = 0xFBF8F2;
+    t.bar = 0xF3EEE4;
+    t.panel = 0xF6F2EA;
+    t.toolBack = 0xEDE6D9;
+    t.text = 0x2B261D;
+    t.muted = 0x7D735F;
+    t.border = 0xDDD3C0;
+    t.accent = 0x5F7A3A;
+    t.accentText = 0xFFFFFF;
+    t.gap = 0xEAE3D4;
+    t.keyword = 0x4F6B9A;
+    t.string = 0xA04A1E;
+    t.comment = 0x6B7B4F;
+    t.number = 0x8A4E86;
+    return t;
+}
+
+static Theme MakeNavyGlass()
+{
+    Theme t = MakeDark();
+
+    t.name = L"Navy Glass";
+    t.corner = 10.0f;
+    t.background = 0x0D1129;
+    t.bar = 0x1B1F36;
+    t.panel = 0x12162F;
+    t.toolBack = 0x0B0F24;
+    t.text = 0xEEF0FF;
+    t.muted = 0x9BA2C6;
+    t.border = 0x2D3352;
+    t.accent = 0x8B9CFF;
+    t.accentText = 0x0B0F24;
+    t.gap = 0x23284A;
+    t.hoverBack = 0x272D4E;
+    t.toolShade = { 0x1A2048, NO_COLOR, NO_COLOR, 0x0D1129 };
+    t.menuShade = { 0x222959, NO_COLOR, NO_COLOR, 0x1A2048 };
+    t.keyword = 0x8B9CFF;
+    t.string = 0xFCD34D;
+    t.comment = 0x7C9A92;
+    t.number = 0x5EEAD4;
+    return t;
+}
+
+static Theme MakeAurora()
+{
+    Theme t = MakeDark();
+
+    t.name = L"Aurora";
+    t.corner = 10.0f;
+    t.background = 0x0D0B16;
+    t.bar = 0x1C172B;
+    t.panel = 0x151122;
+    t.toolBack = 0x0D0B16;
+    t.text = 0xF3F0FF;
+    t.muted = 0xA79FC2;
+    t.border = 0x332B4A;
+    t.accent = 0xC084FC;
+    t.accentText = 0x120B1F;
+    t.gap = 0x292140;
+    t.hoverBack = 0x2C2442;
+    t.menuShade = { 0x123A3C, NO_COLOR, NO_COLOR, 0x1E1838 };
+    t.toolShade = { 0x1E1838, NO_COLOR, NO_COLOR, 0x0D0B16 };
+    t.keyword = 0xC084FC;
+    t.string = 0xFBBF24;
+    t.comment = 0x7F9A93;
+    t.number = 0x2DD4BF;
     return t;
 }
 
@@ -572,6 +821,11 @@ static Theme FinishTheme(Theme t)
         Fill(t.lineColor[DIFF_COLOR_MOVED], 0xEFE9FA);
         Fill(t.wordColor[DIFF_COLOR_MOVED], 0xCFBFF0);
     }
+    Fill(t.caption, t.toolBack);
+    Fill(t.captionText, t.text);
+    Fill(t.toolText, t.text);
+    Fill(t.hoverEdge, t.border);
+    Fill(t.primaryEdge, t.accent);
     if (!t.flatButton)
     {
         Fill(t.buttonEdge, t.border);
@@ -581,14 +835,16 @@ static Theme FinishTheme(Theme t)
 
 const std::vector<Theme>& GetThemes()
 {
-    // 앞의 여섯은 MODERN_THEME_COUNT 와 수가 맞아야 한다
+    // 앞의 두 묶음은 MODERN_THEME_COUNT, RETRO_THEME_COUNT 와 수가 맞아야 한다
     static const std::vector<Theme> themes =
     {
         FinishTheme(MakeIdeDark()), FinishTheme(MakeIdeLight()), FinishTheme(MakeMacDark()), FinishTheme(MakeMacLight()),
         FinishTheme(MakeWin11Dark()), FinishTheme(MakeWin11Light()),
+        FinishTheme(MakeWindows95()), FinishTheme(MakeWindowsXp()), FinishTheme(MakeWindowsVista()), FinishTheme(MakeWindows7()), FinishTheme(MakeAqua()),
         FinishTheme(MakeLight()), FinishTheme(MakeDark()), FinishTheme(MakeBlack()), FinishTheme(MakeHighContrast()),
         FinishTheme(MakeColorBlind()), FinishTheme(MakeMono()), FinishTheme(MakeAmber()), FinishTheme(MakeBlueprint()),
-        FinishTheme(MakeRounded()), FinishTheme(MakeClassic()), FinishTheme(MakeTeal())
+        FinishTheme(MakeRounded()), FinishTheme(MakeTeal()),
+        FinishTheme(MakeNordic()), FinishTheme(MakeSand()), FinishTheme(MakeNavyGlass()), FinishTheme(MakeAurora())
     };
     return themes;
 }

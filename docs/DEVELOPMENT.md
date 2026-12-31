@@ -69,6 +69,19 @@ Release에서는 배열 범위를 벗어나도 티가 나지 않습니다. Visua
 cmake -B dbg -DCMAKE_TOOLCHAIN_FILE=cmake-mingw.toolchain -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS="-D_GLIBCXX_DEBUG -O1"
 ```
 
+## 움직임
+
+- 움직임은 보이는 자리만 바꿉니다. `m_scroll` 같은 실제 값은 곧바로 새 값이 되고, `CSmoothScroll`이 옛 자리에서 새 자리로 따라오는 차이를 계산합니다.
+- 움직이는 것을 그린 함수는 `CCanvas::RequestFrame`을 부릅니다. 그러면 `CMainWindow::Run`이 모니터 주기에 맞춰 이어서 그립니다. 끝났으면 부르지 않아야 창이 쉽니다. 끝났는지는 그리기 전에 확인합니다. 그린 뒤에 확인하면 마지막 모습이 빠질 수 있습니다.
+- 줄만 다시 그리기(`RedrawLine`)는 움직이는 동안 쓰지 않습니다.
+- 막대를 끌거나 내용이 바뀐 때는 `Follow`를 불러 바로 옮깁니다.
+- 설정의 움직임이 "끄기"면 모든 것이 바로 끝 모습이 되어야 합니다.
+- 첫 화면의 로고는 `CLogoScene`입니다. 조각의 자리를 시간만으로 계산하고, 창이 뒤로 가면 멈춥니다.
+
+## 다른 프로그램이 바꾼 파일
+
+`CDiskWatch`가 별도 스레드에서 0.7초마다 지금 탭의 두 파일 시간을 봅니다. 공유폴더가 끊겨도 창이 멈추지 않게 하려는 것입니다. 바뀌면 `WM_CHECK_DISK`를 보내고 `CFilePage::OnActivate`가 알림 줄을 띄우거나 다시 읽습니다. 메뉴가 떠 있거나 마우스로 끄는 중이면 끝난 뒤로 미룹니다.
+
 ## 추가와 삭제의 방향
 
 비교 엔진은 언제나 왼쪽을 옛것으로 보고 `ROW_ADDED`와 `ROW_REMOVED`를 정합니다. 설정의 "왼쪽이 최신본"은 결과를 바꾸지 않고 보여 줄 때만 뒤집습니다. 기호, 이름, 색을 정할 때는 `row.kind`를 바로 쓰지 말고 `Settings::GetShownKind`를 거칩니다.

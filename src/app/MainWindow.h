@@ -12,10 +12,12 @@
 
 #pragma once
 
+#include "DiskWatch.h"
 #include "FilePage.h"
 #include "FolderPage.h"
 #include "GitPage.h"
 #include "MergePage.h"
+#include "../view/Logo.h"
 
 #include <memory>
 #include <set>
@@ -161,10 +163,13 @@ private:
     void DrawBottom();
     void DrawStatus();
     void DrawEmpty();
+    void DrawBusyWave();
     void DrawPanelTab(float& x, float top, const std::wstring& text, int command, int value, bool active);
 
     void ApplyTheme();
     void Refresh();
+    void UpdateWatch();
+    void WaitFrame();
     void UpdateTitle();
     void UpdatePathBoxes();
     void FillDiffGrid();
@@ -229,6 +234,7 @@ private:
     CGrid m_recentGrid;
     std::set<std::wstring> m_closedFolders;
     float m_treeScroll = 0.0f;
+    CSmoothScroll m_treeMotion;
     float m_treeHeight = 0.0f;
 
     int m_bottomTab = BOTTOM_DIFF;
@@ -252,6 +258,14 @@ private:
 
     // 창 전체를 마지막으로 그린 그래픽 장치. 장치가 바뀌었으면 줄만 그려서는 안 된다.
     int m_paintedDevice = 0;
+
+    // 움직임이 끝나지 않아 이어서 그려야 하는지와, 마지막으로 그린 시각
+    bool m_moving = false;
+    double m_frameTime = 0.0;
+
+    CLogoScene m_logo;
+    CDiskWatch m_watch;
+    std::wstring m_watched[SIDE_COUNT];
     std::wstring m_title;
     bool m_endWithTab = false;
 

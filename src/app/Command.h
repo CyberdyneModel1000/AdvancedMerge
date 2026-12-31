@@ -109,6 +109,11 @@ enum CommandId
     CMD_FOLDER_DELETE_LEFT,
     CMD_FOLDER_DELETE_RIGHT,
 
+    // 다른 프로그램이 파일을 바꿨다는 알림 줄
+    CMD_DISK_RELOAD,
+    CMD_DISK_KEEP,
+    CMD_DISK_AUTO,
+
     // 병합 화면. value 는 덩어리 번호
     CMD_MERGE_LEFT,
     CMD_MERGE_RIGHT,
@@ -165,6 +170,8 @@ enum CommandId
     CMD_SET_RENAME_REMOVE,
     CMD_SET_CODE_MAP,
     CMD_SET_NEW_LEFT,
+    CMD_SET_MOTION,
+    CMD_SET_AUTO_RELOAD,
     CMD_SET_COLOR_EXPORT,
     CMD_SET_COLOR_IMPORT,
     CMD_SET_OK,

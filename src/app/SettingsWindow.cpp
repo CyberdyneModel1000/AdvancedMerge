@@ -15,8 +15,9 @@
 
 static const wchar_t CLASS_NAME[] = L"AdvancedMergeSettings";
 static const float WINDOW_WIDTH = 760.0f;
-static const float WINDOW_HEIGHT = 560.0f;
+static const float WINDOW_HEIGHT = 612.0f;
 static const float MENU_WIDTH = 160.0f;
+static const UINT_PTR TIMER_FRAME = 1;
 
 enum SettingsPage
 {
@@ -30,6 +31,8 @@ enum SettingsPage
 
 static const wchar_t* const PAGE_NAMES[SETTINGS_PAGE_COUNT] = { L"화면", L"차이 색상", L"비교 규칙", L"편집과 저장", L"연동" };
 static const wchar_t* const COLOR_NAMES[DIFF_COLOR_COUNT] = { L"추가", L"삭제", L"수정", L"무시한 차이", L"이동" };
+
+static const wchar_t* const MOTION_NAMES[] = { L"끄기", L"부드럽게", L"탄성 있게" };
 
 // 색은 종류마다 줄 배경과 글자 강조 두 가지가 있다. 번호는 종류 * 2 + 부분이다.
 static const int COLOR_PARTS = 2;
@@ -92,7 +95,8 @@ void CSettingsWindow::ApplyCaption()
 {
     const Theme& theme = m_settings.GetTheme();
     BOOL dark = FALSE;
-    COLORREF back = RGB((theme.toolBack >> 16) & 0xFF, (theme.toolBack >> 8) & 0xFF, theme.toolBack & 0xFF);
+    COLORREF back = RGB((theme.caption >> 16) & 0xFF, (theme.caption >> 8) & 0xFF, theme.caption & 0xFF);
+    COLORREF text = RGB((theme.captionText >> 16) & 0xFF, (theme.captionText >> 8) & 0xFF, theme.captionText & 0xFF);
 
     if (theme.dark)
     {
@@ -100,6 +104,7 @@ void CSettingsWindow::ApplyCaption()
     }
     DwmSetWindowAttribute(m_window, 20, &dark, sizeof(dark));
     DwmSetWindowAttribute(m_window, 35, &back, sizeof(back));
+    DwmSetWindowAttribute(m_window, 36, &text, sizeof(text));
 }
 
 UINT32& CSettingsWindow::GetColor(int index)
@@ -170,6 +175,14 @@ void CSettingsWindow::Draw()
     {
         InvalidateRect(m_window, nullptr, FALSE);
     }
+    if (m_canvas.NeedsFrame())
+    {
+        SetTimer(m_window, TIMER_FRAME, 10, nullptr);
+    }
+    else
+    {
+        KillTimer(m_window, TIMER_FRAME);
+    }
 }
 
 void CSettingsWindow::DrawStyleCard(const D2D1_RECT_F& rect, CompareStyle style, const wchar_t* name)
@@ -220,7 +233,7 @@ void CSettingsWindow::DrawThemeCard(const D2D1_RECT_F& rect, int index)
         width = 2.0f;
     }
     m_canvas.FillRect(rect, shown.background);
-    m_canvas.FillRect(D2D1::RectF(rect.left, rect.top, rect.right, rect.top + 8.0f), shown.toolBack);
+    m_ui.FillBar(D2D1::RectF(rect.left, rect.top, rect.right, rect.top + 8.0f), shown.toolShade, shown.toolBack);
     m_canvas.FillRect(D2D1::RectF(rect.left, rect.bottom - 5.0f, rect.right, rect.bottom), shown.statusBack);
     m_canvas.FillRect(D2D1::RectF(rect.left, rect.top + 13.0f, rect.right, rect.top + 20.0f), shown.lineColor[DIFF_COLOR_ADDED]);
     m_canvas.FillRect(D2D1::RectF(rect.left + 8.0f, rect.top + 15.0f, rect.left + 34.0f, rect.top + 18.0f), shown.keyword);
@@ -245,18 +258,20 @@ void CSettingsWindow::DrawViewPage(float x, float y)
     for (int i = 0; i < static_cast<int>(m_settings.themes.size()); ++i)
     {
         float left = x + (i % 4) * 134.0f;
-        float top = y + 166.0f + (i / 4) * 52.0f;
-        DrawThemeCard(D2D1::RectF(left, top, left + 126.0f, top + 44.0f), i);
+        float top = y + 164.0f + (i / 4) * 46.0f;
+        DrawThemeCard(D2D1::RectF(left, top, left + 126.0f, top + 40.0f), i);
     }
 
     if (font.empty())
     {
         font = L"자동";
     }
-    m_ui.Label(L"코드 글꼴", x, y + 440.0f, theme.text, 13.0f);
-    m_ui.Combo(D2D1::RectF(x + 80.0f, y + 440.0f, x + 290.0f, y + 464.0f), font, CMD_SET_FONT, 0, std::wstring());
-    m_ui.Label(L"확대", x + 320.0f, y + 440.0f, theme.text, 13.0f);
-    m_ui.Combo(D2D1::RectF(x + 360.0f, y + 440.0f, x + 450.0f, y + 464.0f), std::to_wstring(m_settings.zoom) + L"%", CMD_SET_ZOOM, 0, std::wstring());
+    m_ui.Label(L"코드 글꼴", x, y + 500.0f, theme.text, 13.0f);
+    m_ui.Combo(D2D1::RectF(x + 64.0f, y + 500.0f, x + 244.0f, y + 524.0f), font, CMD_SET_FONT, 0, std::wstring());
+    m_ui.Label(L"확대", x + 262.0f, y + 500.0f, theme.text, 13.0f);
+    m_ui.Combo(D2D1::RectF(x + 294.0f, y + 500.0f, x + 368.0f, y + 524.0f), std::to_wstring(m_settings.zoom) + L"%", CMD_SET_ZOOM, 0, std::wstring());
+    m_ui.Label(L"움직임", x + 386.0f, y + 500.0f, theme.text, 13.0f);
+    m_ui.Combo(D2D1::RectF(x + 432.0f, y + 500.0f, x + 528.0f, y + 524.0f), MOTION_NAMES[m_settings.motion], CMD_SET_MOTION, 0, std::wstring());
 }
 
 void CSettingsWindow::DrawColorPage(float x, float y)
@@ -337,9 +352,10 @@ void CSettingsWindow::DrawEditPage(float x, float y)
 {
     m_ui.Label(L"편집", x, y, m_settings.GetTheme().text, 14.0f);
     m_ui.CheckBox(x, y + 32.0f, L"편집 잠금", m_settings.editLock, CMD_SET_LOCK, 0);
-    m_ui.Label(L"저장", x, y + 80.0f, m_settings.GetTheme().text, 14.0f);
-    m_ui.CheckBox(x, y + 112.0f, L"덮어쓰기 전의 파일을 백업", m_settings.makeBackup, CMD_SET_BACKUP, 0);
-    m_ui.TextButton(D2D1::RectF(x, y + 146.0f, x + 130.0f, y + 176.0f), L"백업 폴더 열기", CMD_SET_BACKUP_FOLDER, 0);
+    m_ui.CheckBox(x, y + 64.0f, L"다른 프로그램이 파일을 바꾸면 묻지 않고 다시 읽기", m_settings.autoReload, CMD_SET_AUTO_RELOAD, 0);
+    m_ui.Label(L"저장", x, y + 112.0f, m_settings.GetTheme().text, 14.0f);
+    m_ui.CheckBox(x, y + 144.0f, L"덮어쓰기 전의 파일을 백업", m_settings.makeBackup, CMD_SET_BACKUP, 0);
+    m_ui.TextButton(D2D1::RectF(x, y + 178.0f, x + 130.0f, y + 208.0f), L"백업 폴더 열기", CMD_SET_BACKUP_FOLDER, 0);
 }
 
 void CSettingsWindow::DrawLinkPage(float x, float y)
@@ -665,6 +681,24 @@ void CSettingsWindow::OnCommand(int command, int value, const D2D1_RECT_F& rect)
         m_settings.newLeft = !m_settings.newLeft;
         Preview();
         break;
+    case CMD_SET_MOTION:
+    {
+        HMENU menu = CreatePopupMenu();
+        for (int i = MOTION_OFF; i <= MOTION_FULL; ++i)
+        {
+            AppendMenuW(menu, MF_STRING, i + 1, MOTION_NAMES[i]);
+        }
+        int choice = ShowMenu(menu, rect);
+        if (choice > 0)
+        {
+            m_settings.motion = static_cast<MotionLevel>(choice - 1);
+            Preview();
+        }
+        break;
+    }
+    case CMD_SET_AUTO_RELOAD:
+        m_settings.autoReload = !m_settings.autoReload;
+        break;
     case CMD_SET_COLOR_EXPORT:
         ExportColor();
         break;
@@ -748,6 +782,10 @@ LRESULT CALLBACK CSettingsWindow::WindowProc(HWND window, UINT message, WPARAM w
         return 0;
     }
 
+    case WM_TIMER:
+        InvalidateRect(window, nullptr, FALSE);
+        return 0;
+
     case WM_MOUSEMOVE:
         self->m_ui.SetMouse(x, y);
         InvalidateRect(window, nullptr, FALSE);
@@ -761,6 +799,8 @@ LRESULT CALLBACK CSettingsWindow::WindowProc(HWND window, UINT message, WPARAM w
         {
             // 명령을 처리하는 동안 다시 그려지면 목록이 바뀌므로 복사해 두고 쓴다
             UiHit hit = *found;
+            self->m_ui.Press(hit, x, y);
+            InvalidateRect(window, nullptr, FALSE);
             self->OnCommand(hit.command, hit.value, hit.rect);
         }
         return 0;

@@ -50,7 +50,13 @@ enum TimerId
     TIMER_IDLE,
     TIMER_MESSAGE,
     TIMER_TIP,
-    TIMER_REST
+    TIMER_REST,
+
+    // 메뉴나 질문 창이 떠 있는 동안 움직임을 이어 간다
+    TIMER_FRAME,
+
+    // 메뉴가 닫힌 뒤 바뀐 파일을 다시 확인한다
+    TIMER_DISK
 };
 
 static COLORREF ToColorRef(UINT32 color)
@@ -118,7 +124,7 @@ static void SetDarkMenus(bool dark)
     }
 }
 
-CMainWindow::CMainWindow() : m_ui(m_canvas, m_settings)
+CMainWindow::CMainWindow() : m_ui(m_canvas, m_settings), m_logo(m_canvas, m_settings)
 {
     LoadSettings(m_settings);
     m_diffGrid.columns = { { L"종류", 90.0f, false }, { L"왼쪽 줄", 104.0f, false }, { L"오른쪽 줄", 104.0f, false }, { L"내용", 0.0f, true } };
@@ -273,6 +279,8 @@ bool CMainWindow::Create(int show)
         { FVIRTKEY, VK_F8, CMD_NEXT },
         { FVIRTKEY | FCONTROL, VK_F7, CMD_PREVIOUS_FILE },
         { FVIRTKEY | FCONTROL, VK_F8, CMD_NEXT_FILE },
+        { FVIRTKEY | FALT | FSHIFT, VK_LEFT, CMD_COPY_ROWS_LEFT },
+        { FVIRTKEY | FALT | FSHIFT, VK_RIGHT, CMD_COPY_ROWS_RIGHT },
         { FVIRTKEY | FALT, VK_LEFT, CMD_COPY_LEFT },
         { FVIRTKEY | FALT, VK_RIGHT, CMD_COPY_RIGHT }
     };
@@ -300,8 +308,20 @@ int CMainWindow::Run()
 {
     MSG message = {};
 
-    while (GetMessageW(&message, nullptr, 0, 0) > 0)
+    while (true)
     {
+        // 움직이는 동안에는 할 일이 없을 때마다 다음 그림을 그린다. 모니터의 주기에 맞추므로 120Hz 화면에서는 그만큼 부드럽다.
+        if (m_moving && !IsIconic(m_window) && !PeekMessageW(&message, nullptr, 0, 0, PM_NOREMOVE))
+        {
+            WaitFrame();
+            Redraw();
+            UpdateWindow(m_window);
+            continue;
+        }
+        if (GetMessageW(&message, nullptr, 0, 0) <= 0)
+        {
+            break;
+        }
         if (!TranslateAcceleratorW(m_window, m_accelerators, &message))
         {
             TranslateMessage(&message);
@@ -314,6 +334,18 @@ int CMainWindow::Run()
     m_closedPages.clear();
     DestroyAcceleratorTable(m_accelerators);
     return static_cast<int>(message.wParam);
+}
+
+// 모니터가 다음 화면을 보여 줄 때까지 기다린다. 기다릴 수 없는 환경이면 직접 쉰다.
+void CMainWindow::WaitFrame()
+{
+    const double SHORTEST_FRAME = 5.0;
+
+    DwmFlush();
+    if (GetMotionTime() - m_frameTime < SHORTEST_FRAME)
+    {
+        Sleep(8);
+    }
 }
 
 LRESULT CALLBACK CMainWindow::WindowProc(HWND window, UINT message, WPARAM wp, LPARAM lp)
@@ -517,6 +549,23 @@ LRESULT CMainWindow::OnMessage(UINT message, WPARAM wp, LPARAM lp)
                 item->OnRest();
             }
         }
+        if (wp == TIMER_FRAME)
+        {
+            const double LATE_FRAME = 30.0;
+            if (!m_moving)
+            {
+                KillTimer(m_window, TIMER_FRAME);
+            }
+            else if (GetMotionTime() - m_frameTime > LATE_FRAME)
+            {
+                Redraw();
+            }
+        }
+        if (wp == TIMER_DISK)
+        {
+            KillTimer(m_window, TIMER_DISK);
+            PostMessageW(m_window, WM_CHECK_DISK, 0, 0);
+        }
         if (wp == TIMER_TIP)
         {
             KillTimer(m_window, TIMER_TIP);
@@ -633,11 +682,21 @@ LRESULT CMainWindow::OnMessage(UINT message, WPARAM wp, LPARAM lp)
         break;
 
     case WM_CHECK_DISK:
+    {
+        // 메뉴를 고르거나 마우스로 끄는 동안 내용이 바뀌면 고르던 줄이 달라진다. 끝난 뒤에 확인한다.
+        GUITHREADINFO info = {};
+        info.cbSize = sizeof(info);
+        if (GetGUIThreadInfo(GetCurrentThreadId(), &info) && ((info.flags & (GUI_INMENUMODE | GUI_POPUPMENUMODE)) != 0 || info.hwndCapture == m_window))
+        {
+            SetTimer(m_window, TIMER_DISK, 300, nullptr);
+            return 0;
+        }
         if (page != nullptr && IsWindowEnabled(m_window))
         {
             page->OnActivate();
         }
         return 0;
+    }
 
     case WM_PAGE_RESULT:
         // 결과를 받은 화면이 오류 창을 띄우는 동안 탭이 늘거나 줄 수 있다. 목록을 돌면서 부르지 않고 찾은 뒤에 부른다.
@@ -720,6 +779,7 @@ LRESULT CMainWindow::OnMessage(UINT message, WPARAM wp, LPARAM lp)
         return 0;
 
     case WM_DESTROY:
+        m_watch.Stop();
         DeleteObject(m_editFont);
         DeleteObject(m_editBrush);
         PostQuitMessage(m_exitCode);
@@ -745,6 +805,7 @@ void CMainWindow::OnCreate()
         SendMessageW(m_edits[i], EM_LIMITTEXT, 32767, 0);
     }
     SetTimer(m_window, TIMER_BLINK, 530, nullptr);
+    m_watch.Start(m_window, WM_CHECK_DISK);
     ApplyTheme();
 }
 
@@ -761,8 +822,8 @@ void CMainWindow::ApplyTheme()
 
     // 20 은 어두운 제목 줄, 35 와 36 은 제목 줄의 바탕색과 글자색이다.
     // 35 와 36 은 Windows 11 부터 있고, 그 전 버전에서는 실패할 뿐 문제가 없다.
-    COLORREF caption = ToColorRef(theme.toolBack);
-    COLORREF captionText = ToColorRef(theme.text);
+    COLORREF caption = ToColorRef(theme.caption);
+    COLORREF captionText = ToColorRef(theme.captionText);
     DwmSetWindowAttribute(m_window, 20, &dark, sizeof(dark));
     DwmSetWindowAttribute(m_window, 35, &caption, sizeof(caption));
     DwmSetWindowAttribute(m_window, 36, &captionText, sizeof(captionText));
@@ -799,8 +860,31 @@ void CMainWindow::ApplyTheme()
     Refresh();
 }
 
+// 지금 보는 비교의 두 파일을 지켜보게 한다
+void CMainWindow::UpdateWatch()
+{
+    CFilePage* file = GetFilePage();
+    std::wstring paths[SIDE_COUNT];
+
+    for (int i = SIDE_LEFT; i < SIDE_COUNT && file != nullptr; ++i)
+    {
+        const CTextFile& text = file->GetDocument().GetFile(static_cast<Side>(i));
+        if (!text.IsMemory())
+        {
+            paths[i] = text.GetPath();
+        }
+    }
+    if (paths[SIDE_LEFT] != m_watched[SIDE_LEFT] || paths[SIDE_RIGHT] != m_watched[SIDE_RIGHT])
+    {
+        m_watched[SIDE_LEFT] = paths[SIDE_LEFT];
+        m_watched[SIDE_RIGHT] = paths[SIDE_RIGHT];
+        m_watch.SetPaths(paths[SIDE_LEFT], paths[SIDE_RIGHT]);
+    }
+}
+
 void CMainWindow::Refresh()
 {
+    UpdateWatch();
     Layout();
     UpdateTitle();
     Redraw();
@@ -1619,7 +1703,9 @@ void CMainWindow::PaintAll()
         DrawEmpty();
     }
     DrawMenuBar();
+    m_ui.SetToolBar(true);
     DrawToolBar();
+    m_ui.SetToolBar(false);
     if (m_settings.showSide)
     {
         DrawSide();
@@ -1641,7 +1727,7 @@ void CMainWindow::PaintAll()
 void CMainWindow::OnPaint()
 {
     PAINTSTRUCT paint = {};
-    bool lineOnly = m_linePending && !m_fullPending && !m_showTip && GetPage() != nullptr;
+    bool lineOnly = m_linePending && !m_fullPending && !m_showTip && !m_moving && GetPage() != nullptr;
 
     BeginPaint(m_window, &paint);
     m_linePending = false;
@@ -1661,6 +1747,14 @@ void CMainWindow::OnPaint()
         {
             m_paintFailures = 0;
             m_paintedDevice = m_canvas.GetDeviceNumber();
+
+            // 메뉴가 떠 있으면 Run 의 반복문이 멈추므로 타이머도 함께 돌린다
+            m_frameTime = GetMotionTime();
+            if (m_canvas.NeedsFrame() && !m_moving)
+            {
+                SetTimer(m_window, TIMER_FRAME, 15, nullptr);
+            }
+            m_moving = m_canvas.NeedsFrame();
         }
         else if (m_paintFailures < MAX_PAINT_FAILURES)
         {
@@ -1679,7 +1773,7 @@ void CMainWindow::DrawMenuBar()
     const Theme& theme = m_settings.GetTheme();
     float x = 36.0f;
 
-    m_canvas.FillRect(m_menuRect, theme.toolBack);
+    m_ui.FillBar(m_menuRect, theme.menuShade, theme.toolBack);
 
     // 프로그램 표시. 아이콘과 같은 모양을 작게 그린다.
     m_canvas.FillRound(D2D1::RectF(9.0f, 7.0f, 27.0f, 25.0f), std::min(theme.corner, 4.0f), theme.accent);
@@ -1689,10 +1783,7 @@ void CMainWindow::DrawMenuBar()
     {
         float width = m_canvas.MeasureText(names[i], FONT_UI, 12.5f) + 14.0f;
         D2D1_RECT_F rect = D2D1::RectF(x, 4.0f, x + width, MENU_HEIGHT - 4.0f);
-        if (m_ui.IsHot(rect))
-        {
-            m_canvas.FillRound(rect, std::min(theme.corner, 4.0f), theme.hoverBack);
-        }
+        m_ui.HoverFace(rect, std::min(theme.corner, 4.0f));
         m_canvas.DrawText(names[i], rect, FONT_UI, 12.5f, TEXT_CENTER, theme.text);
         m_ui.AddHit(rect, CMD_MENU, i, true, std::wstring());
         x += width + 1.0f;
@@ -1719,8 +1810,7 @@ void CMainWindow::DrawMenuBar()
         edge = theme.checkedEdge;
     }
     D2D1_RECT_F box = D2D1::RectF(search, 4.0f, m_menuRect.right - 10.0f, MENU_HEIGHT - 4.0f);
-    m_canvas.FillRound(box, std::min(theme.corner, 6.0f), theme.background);
-    m_canvas.FrameRound(box, std::min(theme.corner, 6.0f), edge, 1.0f);
+    m_ui.Field(box, std::min(theme.corner, 6.0f), theme.background, edge);
     m_ui.Icon(ICON_SEARCH, search + 6.0f, 8.0f, theme.muted);
 }
 
@@ -1745,7 +1835,7 @@ void CMainWindow::DrawToolBar()
     float y = m_toolRect.top + 4.0f;
     std::wstring empty;
 
-    m_canvas.FillRect(m_toolRect, theme.toolBack);
+    m_ui.FillBar(m_toolRect, theme.toolShade, theme.toolBack);
     m_canvas.DrawLine(0.0f, m_toolRect.bottom - 0.5f, m_toolRect.right, m_toolRect.bottom - 0.5f, theme.border, 1.0f);
 
     m_ui.ToolButton(x, y, ICON_FILE, empty, CMD_OPEN_FILES, L"파일 비교 열기 (Ctrl+O)");
@@ -1765,7 +1855,7 @@ void CMainWindow::DrawToolBar()
         m_ui.ToolSeparator(x, y);
     }
 
-    std::wstring labels[] = { L"이전", L"다음", L"왼쪽으로", L"오른쪽으로" };
+    std::wstring labels[] = { L"이전", L"다음", L"왼쪽으로", L"오른쪽으로", L"한 줄" };
     if (compact)
     {
         for (std::wstring& label : labels)
@@ -1780,6 +1870,12 @@ void CMainWindow::DrawToolBar()
         m_ui.ToolSeparator(x, y);
         m_ui.ToolButton(x, y, ICON_LEFT, labels[2], CMD_COPY_LEFT, L"왼쪽으로 복사 (Alt+←)", IsEnabled(CMD_COPY_LEFT));
         m_ui.ToolButton(x, y, ICON_RIGHT, labels[3], CMD_COPY_RIGHT, L"오른쪽으로 복사 (Alt+→)", IsEnabled(CMD_COPY_RIGHT));
+        if (file != nullptr)
+        {
+            m_ui.ToolSeparator(x, y);
+            m_ui.ToolButton(x, y, ICON_LINE_LEFT, empty, CMD_COPY_ROWS_LEFT, L"이 줄만 왼쪽으로 복사 (Alt+Shift+←)", IsEnabled(CMD_COPY_ROWS_LEFT));
+            m_ui.ToolButton(x, y, ICON_LINE_RIGHT, labels[4], CMD_COPY_ROWS_RIGHT, L"이 줄만 오른쪽으로 복사 (Alt+Shift+→)", IsEnabled(CMD_COPY_ROWS_RIGHT));
+        }
     }
     if (file != nullptr)
     {
@@ -1812,7 +1908,12 @@ void CMainWindow::DrawToolBar()
     if (x + 190.0f < right)
     {
         m_ui.Combo(D2D1::RectF(right - 134.0f, y + 1.0f, right, y + 25.0f), theme.name, CMD_THEME_MENU, 0, L"테마");
-        m_ui.Label(L"테마", right - 168.0f, y + 2.0f, theme.muted);
+        UINT32 color = theme.muted;
+        if (theme.toolMuted != NO_COLOR)
+        {
+            color = theme.toolText;
+        }
+        m_ui.Label(L"테마", right - 168.0f, y + 2.0f, color);
     }
 }
 
@@ -1903,7 +2004,13 @@ void CMainWindow::DrawFolderTree(const D2D1_RECT_F& rect)
     std::wstring openRight;
     std::wstring left;
     std::wstring right;
-    float y = rect.top - m_treeScroll;
+    float scroll = m_treeMotion.Step(m_treeScroll, rect.bottom - rect.top, m_settings.motion);
+    float y = rect.top - scroll;
+
+    if (m_treeMotion.IsMoving())
+    {
+        m_canvas.RequestFrame();
+    }
 
     folder->GetPaths(left, right);
     if (GetPage() != nullptr)
@@ -2002,7 +2109,7 @@ void CMainWindow::DrawFolderTree(const D2D1_RECT_F& rect)
         m_ui.AddHit(row, CMD_SIDE_ITEM, static_cast<int>(i), true, std::wstring());
     }
     m_canvas.PopClip();
-    m_treeHeight = y + m_treeScroll - rect.top;
+    m_treeHeight = y + scroll - rect.top;
 }
 
 void CMainWindow::DrawTabs()
@@ -2101,8 +2208,7 @@ void CMainWindow::DrawPathBar()
         {
             edge = theme.checkedEdge;
         }
-        m_canvas.FillRound(box, corner, theme.background);
-        m_canvas.FrameRound(box, corner, edge, 1.0f);
+        m_ui.Field(box, corner, theme.background, edge);
         m_ui.Icon(icon, box.left + 6.0f, box.top + 4.0f, theme.muted);
         m_ui.IconButton(D2D1::RectF(box.right - 22.0f, box.top + 2.0f, box.right - 2.0f, box.bottom - 2.0f), ICON_CHEVRON_DOWN, CMD_BROWSE, side, L"열기");
     }
@@ -2145,10 +2251,7 @@ void CMainWindow::DrawDocumentStatus()
 
             float width = m_canvas.MeasureText(name, FONT_UI, 12.0f) + 14.0f;
             D2D1_RECT_F rect = D2D1::RectF(right - width, m_docRect.top + 2.0f, right, m_docRect.bottom - 2.0f);
-            if (m_ui.IsHot(rect))
-            {
-                m_canvas.FillRound(rect, std::min(theme.corner, 4.0f), theme.hoverBack);
-            }
+            m_ui.HoverFace(rect, std::min(theme.corner, 4.0f));
             m_canvas.DrawText(name, rect, FONT_UI, 12.0f, TEXT_CENTER, theme.text);
             m_ui.AddHit(rect, CMD_ENCODING, side, true, L"인코딩 바꾸기");
             right -= width + 4.0f;
@@ -2206,8 +2309,7 @@ void CMainWindow::DrawBottom()
         const D2D1_RECT_F& edit = m_editRects[EDIT_REPLACE];
         D2D1_RECT_F box = D2D1::RectF(edit.left - 8.0f, top + 4.0f, edit.right + 6.0f, top + 28.0f);
         m_ui.Label(L"바꿀 글자", box.left - 58.0f, top + 5.0f, theme.muted, 12.0f);
-        m_canvas.FillRound(box, std::min(theme.corner, 4.0f), theme.background);
-        m_canvas.FrameRound(box, std::min(theme.corner, 4.0f), theme.border, 1.0f);
+        m_ui.Field(box, std::min(theme.corner, 4.0f), theme.background, theme.border);
         tool = box.right + 6.0f;
         m_ui.ToolButton(tool, y, ICON_NONE, L"바꾸기", CMD_REPLACE_ONE, L"하나 바꾸고 다음으로", IsEnabled(CMD_REPLACE_ONE));
         m_ui.ToolButton(tool, y, ICON_NONE, L"모두 바꾸기", CMD_REPLACE_ALL, L"커서가 있는 쪽 파일에서 모두 바꾸기", IsEnabled(CMD_REPLACE_ALL));
@@ -2248,10 +2350,39 @@ void CMainWindow::DrawStatus()
     {
         left = L"준비";
     }
-    m_canvas.FillRect(m_statusRect, back);
+    if (back == theme.statusBack)
+    {
+        m_ui.FillBar(m_statusRect, theme.statusShade, back);
+    }
+    else
+    {
+        m_canvas.FillRect(m_statusRect, back);
+    }
+    if (GetPage() != nullptr && GetPage()->IsBusy() && m_settings.motion == MOTION_FULL)
+    {
+        DrawBusyWave();
+    }
     m_canvas.DrawLine(0.0f, m_statusRect.top + 0.5f, m_statusRect.right, m_statusRect.top + 0.5f, theme.border, 1.0f);
     m_canvas.DrawText(left, D2D1::RectF(10.0f, m_statusRect.top, m_statusRect.right - 120.0f, m_statusRect.bottom), FONT_UI, 12.0f, TEXT_LEFT, theme.statusText);
     m_canvas.DrawText(right, D2D1::RectF(m_statusRect.right - 110.0f, m_statusRect.top, m_statusRect.right - 12.0f, m_statusRect.bottom), FONT_UI, 12.0f, TEXT_RIGHT, theme.statusText);
+}
+
+// 폴더를 비교하거나 git 이 일하는 동안 상태 줄을 따라 빛이 흐른다
+void CMainWindow::DrawBusyWave()
+{
+    const double PASS_TIME = 1700.0;
+    const float WIDTH = 260.0f;
+    const float SLICE = 8.0f;
+    float ratio = static_cast<float>(std::fmod(GetMotionTime(), PASS_TIME) / PASS_TIME);
+    float left = m_statusRect.left - WIDTH + (m_statusRect.right - m_statusRect.left + WIDTH) * ratio;
+
+    // 가운데가 가장 밝고 양쪽으로 옅어지는 띠를 좁은 조각으로 나누어 그린다
+    for (float x = 0.0f; x < WIDTH; x += SLICE)
+    {
+        float light = std::sin(x / WIDTH * 3.14159f);
+        m_canvas.FillAlpha(D2D1::RectF(left + x, m_statusRect.top + 1.0f, left + x + SLICE, m_statusRect.bottom), 0.0f, m_settings.GetTheme().statusText, 0.28f * light * light);
+    }
+    m_canvas.RequestFrame();
 }
 
 // 열린 탭이 없을 때의 화면
@@ -2262,13 +2393,18 @@ void CMainWindow::DrawEmpty()
 
     const Theme& theme = m_settings.GetTheme();
     float middle = (m_pageRect.left + m_pageRect.right) / 2.0f;
-    float top = m_pageRect.top + (m_pageRect.bottom - m_pageRect.top) * 0.32f;
+    float height = m_pageRect.bottom - m_pageRect.top;
+    float top = m_pageRect.top + height * 0.60f;
 
     m_canvas.FillRect(m_pageRect, theme.background);
+    m_logo.Draw(m_pageRect, m_pageRect.top + height * 0.36f, GetForegroundWindow() == m_window);
     m_canvas.DrawText(L"파일이나 폴더 두 개를 끌어 놓으십시오", D2D1::RectF(m_pageRect.left, top, m_pageRect.right, top + 28.0f), FONT_UI, 15.0f, TEXT_CENTER, theme.muted);
     for (size_t i = 0; i < ARRAYSIZE(names); ++i)
     {
         float left = middle - 254.0f + i * 128.0f;
+
+        // 로고의 조각이 단추 뒤로 지나가도 글자가 읽히게 한다
+        m_canvas.FillAlpha(D2D1::RectF(left, top + 48.0f, left + 120.0f, top + 80.0f), std::min(theme.corner, 6.0f), theme.background, 0.85f);
         m_ui.TextButton(D2D1::RectF(left, top + 48.0f, left + 120.0f, top + 80.0f), names[i], commands[i], 0);
     }
 }
@@ -2316,6 +2452,8 @@ void CMainWindow::OnMouseDown(float x, float y, int clicks, bool shift)
             // 명령을 처리하는 동안 다시 그려지면 목록이 바뀌므로 복사해 두고 쓴다
             UiHit hit = *found;
             ReleaseCapture();
+            m_ui.Press(hit, x, y);
+            Redraw();
             OnHit(hit);
             Refresh();
         }
@@ -2447,7 +2585,13 @@ void CMainWindow::OnWheel(float x, float y, float notches, bool sideways, bool c
         else
         {
             float shown = m_sideRect.bottom - m_sideRect.top - PANEL_TITLE - PANEL_TABS;
-            m_treeScroll = std::clamp(m_treeScroll - notches * TREE_ROW * 3.0f, 0.0f, std::max(0.0f, m_treeHeight - shown));
+            float wanted = m_treeScroll - notches * TREE_ROW * 3.0f;
+            float limit = std::max(0.0f, m_treeHeight - shown);
+            m_treeScroll = std::clamp(wanted, 0.0f, limit);
+            if (limit > 0.0f)
+            {
+                m_treeMotion.Kick(wanted - m_treeScroll);
+            }
         }
     }
     else if (GetPage() != nullptr)
@@ -2593,8 +2737,8 @@ HMENU CMainWindow::BuildMenu(MenuId id) const
         AddMenuItem(menu, CMD_NONE, nullptr);
         AddMenuItem(menu, CMD_COPY_RIGHT, L"오른쪽으로 복사\tAlt+→");
         AddMenuItem(menu, CMD_COPY_LEFT, L"왼쪽으로 복사\tAlt+←");
-        AddMenuItem(menu, CMD_COPY_ROWS_RIGHT, L"고른 줄만 오른쪽으로 복사");
-        AddMenuItem(menu, CMD_COPY_ROWS_LEFT, L"고른 줄만 왼쪽으로 복사");
+        AddMenuItem(menu, CMD_COPY_ROWS_RIGHT, L"이 줄(고른 줄)만 오른쪽으로 복사\tAlt+Shift+→");
+        AddMenuItem(menu, CMD_COPY_ROWS_LEFT, L"이 줄(고른 줄)만 왼쪽으로 복사\tAlt+Shift+←");
         AddMenuItem(menu, CMD_COPY_ALL_RIGHT, L"모든 차이를 오른쪽으로 복사...");
         AddMenuItem(menu, CMD_COPY_ALL_LEFT, L"모든 차이를 왼쪽으로 복사...");
         AddMenuItem(menu, CMD_COPY_MINOR_RIGHT, L"무시한 차이만 오른쪽으로 복사");
@@ -2680,7 +2824,7 @@ void CMainWindow::ShowThemeMenu(const D2D1_RECT_F& rect)
 
     for (int i = 0; i < count; ++i)
     {
-        if (i == MODERN_THEME_COUNT)
+        if (i == MODERN_THEME_COUNT || i == MODERN_THEME_COUNT + RETRO_THEME_COUNT)
         {
             AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         }

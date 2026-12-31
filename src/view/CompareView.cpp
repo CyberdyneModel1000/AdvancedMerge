@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <cwctype>
 
 static const float MAP_WIDTH = 26.0f;
@@ -78,6 +79,10 @@ CCompareView::CCompareView(CCanvas& canvas, CDocument& document, const Settings&
 
 void CCompareView::SetRect(const D2D1_RECT_F& rect)
 {
+    if (memcmp(&rect, &m_rect, sizeof(rect)) != 0)
+    {
+        m_motion.Follow();
+    }
     m_rect = rect;
     LimitScroll();
 }
@@ -112,6 +117,13 @@ void CCompareView::Update()
     const std::vector<DiffRow>& rows = m_document.GetRows();
     int rowCount = static_cast<int>(rows.size());
     int quickRow = m_document.GetQuickRow();
+    size_t itemCount = m_items.size();
+
+    // 줄 번호로 적어 둔 표시는 내용이 바뀌면 맞지 않는다
+    if (m_revision != m_document.GetRevision())
+    {
+        ClearSymbol();
+    }
 
     if (m_revision + 1 == m_document.GetRevision() && quickRow >= 0)
     {
@@ -143,6 +155,10 @@ void CCompareView::Update()
     m_hover = CopyButton();
     BuildItems();
     LimitScroll();
+    if (m_items.size() != itemCount)
+    {
+        m_motion.Follow();
+    }
 }
 
 // 확인 창이 떠 있는 동안에도 화면은 다시 그려진다. 문서가 먼저 바뀌어 있으면 줄 번호가 어긋나므로 쓰기 전에 맞춘다.
@@ -162,6 +178,7 @@ void CCompareView::ResetPosition()
     m_caret = TextPos();
     m_anchor = TextPos();
     m_unfoldedLines.clear();
+    m_motion.Stop();
     Update();
 
     // 첫 줄부터 다르면 다음 차이로 넘어가지 않도록 첫 묶음을 직접 찾는다
@@ -411,6 +428,22 @@ void CCompareView::OnZoom(float ratio)
     m_sideScroll *= ratio;
     ClearCache();
     LimitScroll();
+    m_motion.Stop();
+
+    // 새 크기로 바로 바꾸고, 옛 크기에서 늘어나는 것처럼 보이게만 한다
+    float from = 1.0f / ratio;
+    if (m_zoomAnim.IsRunning())
+    {
+        from *= m_zoomAnim.Get();
+    }
+    if (m_settings.motion == MOTION_FULL)
+    {
+        m_zoomAnim.Start(from, 1.0f, 460.0f, EASE_ELASTIC);
+    }
+    if (m_settings.motion == MOTION_SIMPLE)
+    {
+        m_zoomAnim.Start(from, 1.0f, 180.0f, EASE_OUT);
+    }
 }
 
 float CCompareView::GetViewHeight() const
@@ -468,12 +501,16 @@ float CCompareView::GetSideScroll(Side side) const
 
     float lineHeight = m_settings.GetLineHeight();
     float viewHeight = GetViewHeight();
-    float remain = GetMaxScroll() - m_scroll;
+
+    // 끝에서 튕기는 동안에는 범위를 넘은 값이 온다. 넘은 만큼은 양쪽에 똑같이 더한다.
+    float scroll = std::clamp(m_scroll, 0.0f, GetMaxScroll());
+    float over = m_scroll - scroll;
+    float remain = GetMaxScroll() - scroll;
     float anchor = viewHeight / 3.0f;
 
-    if (m_scroll < anchor)
+    if (scroll < anchor)
     {
-        anchor = m_scroll;
+        anchor = scroll;
     }
     if (viewHeight - remain > anchor)
     {
@@ -484,8 +521,8 @@ float CCompareView::GetSideScroll(Side side) const
         anchor = 0.0f;
     }
 
-    float position = GetLinePosition(side, (m_scroll + anchor) / lineHeight);
-    return std::max(0.0f, position * lineHeight - anchor);
+    float position = GetLinePosition(side, (scroll + anchor) / lineHeight);
+    return std::max(0.0f, position * lineHeight - anchor) + over;
 }
 
 float CCompareView::GetItemTop(Side side, int item) const
@@ -686,6 +723,32 @@ void CCompareView::GetSelectedRows(int& begin, int& end) const
     }
     begin = m_document.GetRowOfLine(m_focus, from.line);
     end = m_document.GetRowOfLine(m_focus, to.line) + 1;
+}
+
+bool CCompareView::CanCopyRows() const
+{
+    const std::vector<DiffRow>& rows = m_document.GetRows();
+
+    if (HasSelection())
+    {
+        return true;
+    }
+    return m_currentRow >= 0 && m_currentRow < static_cast<int>(rows.size()) && rows[m_currentRow].kind != ROW_SAME;
+}
+
+void CCompareView::GoToDifferentRow(int row)
+{
+    const std::vector<DiffRow>& rows = m_document.GetRows();
+
+    for (int i = std::max(0, row); i < static_cast<int>(rows.size()); ++i)
+    {
+        if (rows[i].kind != ROW_SAME && rows[i].kind != ROW_MINOR)
+        {
+            SelectRow(i);
+            ShowRow(i);
+            return;
+        }
+    }
 }
 
 void CCompareView::InsertText(const std::wstring& text, bool typing)
@@ -1187,8 +1250,181 @@ std::wstring CCompareView::GetCurrentText(Side side) const
 
 void CCompareView::ScrollBy(float rows)
 {
-    m_scroll += rows * m_settings.GetLineHeight();
+    float wanted = m_scroll + rows * m_settings.GetLineHeight();
+
+    m_scroll = wanted;
     LimitScroll();
+
+    // 끝에서 더 돌리면 살짝 밀렸다가 돌아온다
+    if (m_settings.motion == MOTION_FULL && GetMaxScroll() > 0.0f && !m_dragText)
+    {
+        m_motion.Kick(wanted - m_scroll);
+    }
+}
+
+void CCompareView::SettleScroll()
+{
+    m_scroll += m_motion.GetOffset();
+    LimitScroll();
+    m_motion.Stop();
+}
+
+void CCompareView::StartSwap()
+{
+    if (m_settings.motion == MOTION_FULL)
+    {
+        m_swapAnim.Start(1.0f, 0.0f, 480.0f, EASE_SPRING);
+    }
+    if (m_settings.motion == MOTION_SIMPLE)
+    {
+        m_swapAnim.Start(1.0f, 0.0f, 220.0f, EASE_OUT);
+    }
+}
+
+void CCompareView::ClearSymbol()
+{
+    m_symbol.clear();
+    m_symbolLines.clear();
+    m_symbolCount[SIDE_LEFT] = 0;
+    m_symbolCount[SIDE_RIGHT] = 0;
+}
+
+const std::wstring& CCompareView::GetSymbol() const
+{
+    return m_symbol;
+}
+
+int CCompareView::GetSymbolCount(Side side) const
+{
+    return m_symbolCount[side];
+}
+
+bool CCompareView::IsFunctionSymbol() const
+{
+    return m_symbolIsFunction;
+}
+
+static bool IsQuietKind(SyntaxKind kind)
+{
+    return kind == SYNTAX_COMMENT || kind == SYNTAX_STRING;
+}
+
+// 한 줄에서 표시할 이름이 시작하는 자리를 모두 찾는다. count 가 counter 의 일부로 잡히지 않게 앞뒤 글자를 확인한다.
+std::vector<int> CCompareView::FindSymbol(const std::wstring& text, const std::vector<SyntaxSpan>& quiet) const
+{
+    std::vector<int> found;
+    size_t length = m_symbol.size();
+
+    for (size_t at = text.find(m_symbol); at != std::wstring::npos; at = text.find(m_symbol, at + length))
+    {
+        bool whole = (at == 0 || !IsWordChar(text[at - 1])) && (at + length >= text.size() || !IsWordChar(text[at + length]));
+        for (const SyntaxSpan& span : quiet)
+        {
+            if (static_cast<int>(at) >= span.begin && static_cast<int>(at) < span.begin + span.length)
+            {
+                whole = false;
+            }
+        }
+        if (whole)
+        {
+            found.push_back(static_cast<int>(at));
+        }
+    }
+    return found;
+}
+
+// 컴파일러처럼 뜻까지 가리지는 않는다. 서로 다른 함수에 있는 같은 이름의 변수도 함께 표시된다.
+void CCompareView::MarkSymbol()
+{
+    const CTextFile& file = m_document.GetFile(m_focus);
+    std::wstring symbol;
+    bool isFunction = false;
+
+    if (!HasSelection() && m_caret.line < static_cast<int>(file.lines.size()))
+    {
+        const std::wstring& text = file.lines[m_caret.line].text;
+        size_t begin = std::min(static_cast<size_t>(m_caret.column), text.size());
+        size_t end = begin;
+        while (begin > 0 && IsWordChar(text[begin - 1]))
+        {
+            --begin;
+        }
+        while (end < text.size() && IsWordChar(text[end]))
+        {
+            ++end;
+        }
+        if (end > begin && iswdigit(text[begin]) == 0)
+        {
+            symbol = text.substr(begin, end - begin);
+        }
+
+        size_t next = text.find_first_not_of(L" \t", end);
+        isFunction = next != std::wstring::npos && text[next] == L'(';
+
+        // 예약어, 주석, 문자열은 이름이 아니다
+        if (IsCodeFile(file.GetPath()) && m_caret.line < static_cast<int>(m_inComment[m_focus].size()))
+        {
+            bool inComment = m_inComment[m_focus][m_caret.line];
+            for (const SyntaxSpan& span : ParseSyntax(text, inComment))
+            {
+                bool covers = static_cast<int>(begin) >= span.begin && static_cast<int>(begin) < span.begin + span.length;
+                if (covers && (IsQuietKind(span.kind) || span.kind == SYNTAX_KEYWORD || span.kind == SYNTAX_CONTROL || span.kind == SYNTAX_PREPROCESSOR))
+                {
+                    symbol.clear();
+                }
+            }
+        }
+    }
+    m_symbolIsFunction = isFunction;
+    if (symbol == m_symbol)
+    {
+        return;
+    }
+    ClearSymbol();
+    m_symbol = symbol;
+    if (symbol.empty())
+    {
+        return;
+    }
+
+    for (int i = SIDE_LEFT; i < SIDE_COUNT; ++i)
+    {
+        const CTextFile& target = m_document.GetFile(static_cast<Side>(i));
+        bool isCode = IsCodeFile(target.GetPath());
+
+        for (size_t line = 0; line < target.lines.size(); ++line)
+        {
+            // 대부분의 줄에는 이름이 없다. 있는 줄만 주석과 문자열을 가려내도 충분히 빠르다.
+            const std::wstring& text = target.lines[line].text;
+            if (text.find(symbol) == std::wstring::npos)
+            {
+                continue;
+            }
+
+            std::vector<SyntaxSpan> quiet;
+            if (isCode && line < m_inComment[i].size())
+            {
+                bool inComment = m_inComment[i][line];
+                for (const SyntaxSpan& span : ParseSyntax(text, inComment))
+                {
+                    if (IsQuietKind(span.kind))
+                    {
+                        quiet.push_back(span);
+                    }
+                }
+            }
+
+            int count = static_cast<int>(FindSymbol(text, quiet).size());
+            if (count > 0)
+            {
+                SymbolLine found;
+                found.side = static_cast<Side>(i);
+                found.line = static_cast<int>(line);
+                m_symbolLines.push_back(found);
+                m_symbolCount[i] += count;
+            }
+        }
+    }
 }
 
 void CCompareView::ScrollPage(int direction)
@@ -1293,6 +1529,7 @@ void CCompareView::ScrollToMap(float y)
     }
     m_scroll = (FindItem(row) + 0.5f) * m_settings.GetLineHeight() - GetViewHeight() * place;
     LimitScroll();
+    m_motion.Follow();
 }
 
 // 지금 화면에 보이는 첫 행과, 마지막 행의 다음 행
@@ -1332,6 +1569,7 @@ void CCompareView::GetShownRows(int& begin, int& end) const
 ViewAction CCompareView::OnMouseDown(float x, float y, int clicks, bool shift)
 {
     EnsureUpdated();
+    SettleScroll();
     if (m_hover.hunk >= 0)
     {
         m_currentHunk = m_hover.hunk;
@@ -1390,6 +1628,7 @@ ViewAction CCompareView::OnMouseDown(float x, float y, int clicks, bool shift)
             return VIEW_ACTION_REDRAW;
         }
         SetCaret(static_cast<Side>(side), GetTextAt(static_cast<Side>(side), row, x), shift);
+        MarkSymbol();
         if (clicks == 2)
         {
             SelectWord();
@@ -1461,6 +1700,10 @@ ViewAction CCompareView::OnMouseMove(float x, float y, bool pressed)
     {
         changed = true;
     }
+    if (m_settings.motion == MOTION_FULL && found.hunk >= 0 && (found.hunk != m_hover.hunk || found.action != m_hover.action))
+    {
+        m_buttonAnim.Start(1.0f, 1.18f, 420.0f, EASE_ELASTIC);
+    }
     m_overMap = overMap;
     m_hover = found;
     if (changed)
@@ -1485,6 +1728,7 @@ void CCompareView::OnMouseLeave()
 
 bool CCompareView::SelectAt(float x, float y, Side& side)
 {
+    SettleScroll();
     for (int i = SIDE_LEFT; i < SIDE_COUNT; ++i)
     {
         side = static_cast<Side>(i);
@@ -1511,22 +1755,101 @@ bool CCompareView::SelectAt(float x, float y, Side& side)
 
 void CCompareView::Draw()
 {
-    const Theme& theme = m_settings.GetTheme();
-
     EnsureUpdated();
+
+    // 그리는 동안만 스크롤 값을 "보이는 자리" 로 바꿔 둔다. 그리는 함수들은 움직임을 몰라도 된다.
+    // 픽셀에 맞추지 않으면 움직이는 동안 줄 경계가 어른거린다.
+    float real = m_scroll;
+    float scale = m_canvas.GetScale();
+    float shown = m_motion.Step(m_scroll, GetViewHeight(), m_settings.motion);
+    if (m_motion.IsMoving())
+    {
+        shown = std::round(shown * scale) / scale;
+        m_canvas.RequestFrame();
+    }
+
+    // 그리는 도중에 끝나더라도 마지막 모습을 한 번 더 그리도록 먼저 확인한다
+    if (m_swapAnim.IsRunning() || m_zoomAnim.IsRunning() || m_buttonAnim.IsRunning())
+    {
+        m_canvas.RequestFrame();
+    }
+    m_scroll = shown;
+    DrawScene();
+    m_scroll = real;
+}
+
+void CCompareView::DrawScene()
+{
+    const Theme& theme = m_settings.GetTheme();
+    bool moving = m_swapAnim.IsRunning() || m_zoomAnim.IsRunning();
+
     m_canvas.FillRect(m_rect, theme.background);
     m_buttons.clear();
 
-    if (!m_items.empty())
+    if (!m_items.empty() && !moving)
     {
         DrawPane(SIDE_LEFT);
         DrawPane(SIDE_RIGHT);
     }
-    DrawMiddle();
+    if (m_zoomAnim.IsRunning())
+    {
+        D2D1_RECT_F middle = GetMiddleRect();
+        m_canvas.PushClip(middle);
+        m_canvas.PushMove(0.0f, 0.0f, 1.0f, m_zoomAnim.Get(), middle.left, middle.top);
+        DrawMiddle();
+        m_canvas.PopMove();
+        m_canvas.PopClip();
+    }
+    else
+    {
+        DrawMiddle();
+    }
+
+    // 자리를 바꾸는 동안에는 코드가 가운데 칸 위로 지나간다
+    if (!m_items.empty() && moving)
+    {
+        DrawMovingPane(SIDE_LEFT);
+        DrawMovingPane(SIDE_RIGHT);
+    }
     DrawMap();
     DrawSideScroll();
     DrawDetail();
     DrawMapTip();
+}
+
+void CCompareView::DrawMovingPane(Side side)
+{
+    D2D1_RECT_F pane = GetPaneRect(side);
+    D2D1_RECT_F area = pane;
+    float distance = GetPaneRect(SIDE_RIGHT).left - GetPaneRect(SIDE_LEFT).left;
+    float move = 0.0f;
+    float scale = 1.0f;
+
+    if (m_swapAnim.IsRunning())
+    {
+        area.left = GetPaneRect(SIDE_LEFT).left;
+        area.right = m_rect.right;
+        move = distance * m_swapAnim.Get();
+        if (side == SIDE_RIGHT)
+        {
+            move = -move;
+        }
+    }
+    if (m_zoomAnim.IsRunning())
+    {
+        scale = m_zoomAnim.Get();
+    }
+
+    m_canvas.PushClip(area);
+    m_canvas.PushMove(move, 0.0f, scale, scale, pane.left, pane.top);
+
+    // 작게 줄여 그리는 동안에는 줄이 더 많이 보여야 아래가 비지 않는다
+    pane.right = pane.left + (pane.right - pane.left) / scale;
+    pane.bottom = pane.top + (pane.bottom - pane.top) / scale;
+    m_canvas.FillRect(pane, m_settings.GetTheme().background);
+    DrawPane(side, pane);
+    m_canvas.PopMove();
+    m_canvas.PopClip();
 }
 
 CCompareView::Shape CCompareView::GetShape() const
@@ -1547,15 +1870,17 @@ CCompareView::Shape CCompareView::GetShape() const
     shape.sideScroll = m_sideScroll;
     shape.selected = HasSelection();
 
+    shape.symbol = m_symbol;
+
     // 찾은 곳 표시나 위치 막대의 말풍선이 줄 위에 겹쳐 있으면 그 줄만 따로 그릴 수 없다
-    shape.covered = m_overMap || (m_hits != nullptr && !m_hits->empty());
+    shape.covered = m_overMap || (m_hits != nullptr && !m_hits->empty()) || m_motion.IsMoving() || m_swapAnim.IsRunning() || m_zoomAnim.IsRunning();
     return shape;
 }
 
 bool CCompareView::IsSameShape(const Shape& a, const Shape& b)
 {
     return a.focus == b.focus && a.row == b.row && a.hunk == b.hunk && a.kind == b.kind && a.hunkCount == b.hunkCount && a.rebuilds == b.rebuilds
-        && a.scroll == b.scroll && a.sideScroll == b.sideScroll && !a.selected && !b.selected && !a.covered && !b.covered;
+        && a.scroll == b.scroll && a.sideScroll == b.sideScroll && a.symbol == b.symbol && !a.selected && !b.selected && !a.covered && !b.covered;
 }
 
 void CCompareView::DrawCurrentLine()
@@ -1609,10 +1934,14 @@ void CCompareView::DrawCurrentLine()
 
 void CCompareView::DrawPane(Side side)
 {
-    D2D1_RECT_F pane = GetPaneRect(side);
+    DrawPane(side, GetPaneRect(side));
+}
+
+void CCompareView::DrawPane(Side side, const D2D1_RECT_F& pane)
+{
     float lineHeight = m_settings.GetLineHeight();
     float scroll = GetSideScroll(side);
-    int first = static_cast<int>(scroll / lineHeight);
+    int first = std::max(0, static_cast<int>(scroll / lineHeight));
     int count = static_cast<int>((pane.bottom - pane.top) / lineHeight) + 2;
     int total = static_cast<int>(m_items.size());
 
@@ -1694,6 +2023,7 @@ void CCompareView::DrawItem(Side side, int index, const D2D1_RECT_F& pane, float
         const CachedLine& cached = GetCachedLine(side, item.row);
         m_canvas.PushClip(text);
         DrawSelection(side, item.row, line, text);
+        DrawSymbols(side, item.row, line, text);
         for (const D2D1_RECT_F& word : cached.words)
         {
             D2D1_RECT_F mark = D2D1::RectF(text.left + word.left - m_sideScroll, rect.top + 1.0f, text.left + word.right - m_sideScroll, rect.bottom - 1.0f);
@@ -1715,6 +2045,27 @@ void CCompareView::DrawItem(Side side, int index, const D2D1_RECT_F& pane, float
     {
         m_canvas.DrawLine(rect.left, rect.top + 0.5f, rect.right, rect.top + 0.5f, theme.accent, 1.0f);
         m_canvas.DrawLine(rect.left, rect.bottom - 0.5f, rect.right, rect.bottom - 0.5f, theme.accent, 1.0f);
+    }
+}
+
+// 커서가 놓인 이름과 같은 이름에 네모를 친다. 바탕의 추가, 삭제 색이 비쳐 보이도록 옅게 칠한다.
+void CCompareView::DrawSymbols(Side side, int row, int line, const D2D1_RECT_F& text)
+{
+    if (m_symbol.empty())
+    {
+        return;
+    }
+
+    UINT32 color = m_settings.GetTheme().accent;
+    int length = static_cast<int>(m_symbol.size());
+    std::vector<int> found = FindSymbol(m_document.GetFile(side).lines[line].text, GetCachedLine(side, row).quiet);
+    for (int begin : found)
+    {
+        float left = text.left - m_sideScroll + GetColumnX(side, row, begin);
+        float right = text.left - m_sideScroll + GetColumnX(side, row, begin + length);
+        D2D1_RECT_F box = D2D1::RectF(left - 1.0f, text.top + 1.0f, right + 1.0f, text.bottom - 1.0f);
+        m_canvas.FillAlpha(box, 2.0f, color, 0.20f);
+        m_canvas.FrameAlpha(box, 2.0f, color, 1.0f, 0.75f);
     }
 }
 
@@ -1859,6 +2210,10 @@ CCompareView::CachedLine CCompareView::MakeLine(Side side, int rowIndex, float f
             UINT32 color = GetSyntaxColor(theme, span.kind);
             DWRITE_TEXT_RANGE range = { static_cast<UINT32>(span.begin), static_cast<UINT32>(span.length) };
             line.layout->SetDrawingEffect(m_canvas.GetBrush(color), range);
+            if (IsQuietKind(span.kind))
+            {
+                line.quiet.push_back(span);
+            }
         }
     }
 
@@ -1984,7 +2339,12 @@ void CCompareView::DrawCopyButtons(int hunk, float center)
         UINT32 color = theme.accent;
         if (hunk == m_hover.hunk && button.action == m_hover.action)
         {
-            m_canvas.FillRound(button.rect, size / 2.0f, theme.accent);
+            float radius = size / 2.0f;
+            if (m_buttonAnim.IsRunning())
+            {
+                radius *= m_buttonAnim.Get();
+            }
+            m_canvas.FillCircle((button.rect.left + button.rect.right) / 2.0f, center, radius, theme.accent, 1.0f);
             color = theme.accentText;
         }
         else if (m_settings.style == STYLE_RIBBON)
@@ -2071,6 +2431,21 @@ void CCompareView::DrawMap()
             float y = map.top + (m_document.GetRowOfLine(hit.side, hit.line) + 0.5f) / rowCount * height;
             m_canvas.FillRect(D2D1::RectF(map.right - 6.0f, y - 1.0f, map.right - 1.0f, y + 1.0f), theme.accent);
         }
+    }
+
+    // 같은 이름이 있는 줄도 같은 자리에 표시한다. 한 픽셀에 여러 줄이 겹치면 한 번만 그린다.
+    float marked = -MIN_MARK;
+    Side markedSide = SIDE_LEFT;
+    for (const SymbolLine& found : m_symbolLines)
+    {
+        float y = map.top + (m_document.GetRowOfLine(found.side, found.line) + 0.5f) / rowCount * height;
+        if (found.side == markedSide && y - marked < MIN_MARK)
+        {
+            continue;
+        }
+        marked = y;
+        markedSide = found.side;
+        m_canvas.FillRect(D2D1::RectF(map.right - 8.0f, y - 1.0f, map.right - 1.0f, y + 1.0f), theme.text);
     }
 
     int begin = 0;

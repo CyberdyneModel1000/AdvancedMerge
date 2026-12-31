@@ -6,6 +6,7 @@
 #pragma once
 
 #include "Canvas.h"
+#include "Motion.h"
 #include "../app/Settings.h"
 
 #include <string>
@@ -39,6 +40,8 @@ enum IconId
     ICON_LIST,
     ICON_PULL,
     ICON_PUSH,
+    ICON_LINE_LEFT,
+    ICON_LINE_RIGHT,
     ICON_COUNT
 };
 
@@ -70,6 +73,22 @@ public:
     // 그 자리에 있는 부품. 겹쳐 있으면 나중에 그린 것이 위이다. 없으면 nullptr
     const UiHit* Find(float x, float y) const;
     const UiHit* GetHot() const;
+
+    // 누른 자리에서 물결이 퍼지게 한다. 단추를 그리는 함수들이 이 자리를 보고 함께 그린다.
+    void Press(const UiHit& hit, float x, float y);
+
+    // 마우스를 올린 정도(0~1). 올리거나 뗄 때 서서히 바뀐다.
+    float GetHover(const D2D1_RECT_F& rect);
+
+    // 막대나 단추의 바탕. 테마가 색 변화를 정하지 않았으면 단색으로 칠한다.
+    void FillBar(const D2D1_RECT_F& rect, const Shade& shade, UINT32 color);
+    void HoverFace(const D2D1_RECT_F& rect, float corner);
+
+    // 글을 넣거나 고르는 칸의 바탕과 테두리
+    void Field(const D2D1_RECT_F& rect, float corner, UINT32 back, UINT32 edge);
+
+    // 도구 모음을 그리는 동안 켜 둔다. 도구 모음만 어두운 테마에서 글자색이 달라진다.
+    void SetToolBar(bool isToolBar);
     void AddHit(const D2D1_RECT_F& rect, int command, int value, bool enabled, const std::wstring& tip);
 
     void Icon(IconId icon, float x, float y, UINT32 color, float width = 1.2f);
@@ -92,10 +111,40 @@ public:
 
     CCanvas& GetCanvas();
     const Theme& GetTheme() const;
+    MotionLevel GetMotion() const;
 
 private:
+    struct Hover
+    {
+        D2D1_RECT_F rect = {};
+        float value = 0.0f;
+    };
+
+    struct Ripple
+    {
+        D2D1_RECT_F rect = {};
+        float x = 0.0f;
+        float y = 0.0f;
+        CAnim anim;
+    };
+
+    void DrawShade(const D2D1_RECT_F& rect, float corner, const Shade& shade, float alpha);
+    void DrawBevel(const D2D1_RECT_F& rect, bool raised);
+    void CheckedFace(const D2D1_RECT_F& rect, float corner);
+    void DrawRipple(const D2D1_RECT_F& rect, float corner);
+    bool IsDarkTool() const;
+    UINT32 GetTextColor() const;
+    UINT32 GetDisabledColor() const;
+
     CCanvas& m_canvas;
     const Settings& m_settings;
+    std::vector<Hover> m_hovers;
+    Ripple m_ripple;
+    double m_drawTime = 0.0;
+
+    // 앞 그림을 그린 뒤 지난 시간(ms)
+    float m_elapsed = 0.0f;
+    bool m_isToolBar = false;
     std::vector<UiHit> m_hits;
     size_t m_keptHits = 0;
 
@@ -151,6 +200,10 @@ private:
 
     D2D1_RECT_F m_rect = {};
     float m_scroll = 0.0f;
+
+    // 지금 화면에 보이는 스크롤 위치. 움직이는 동안에는 m_scroll 과 다르다.
+    float m_shownScroll = 0.0f;
+    CSmoothScroll m_motion;
     bool m_drag = false;
     bool m_hasHeader = true;
 };

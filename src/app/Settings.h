@@ -3,6 +3,7 @@
 #pragma once
 
 #include "../core/DiffEngine.h"
+#include "../view/Motion.h"
 #include "../view/Theme.h"
 
 #include <string>
@@ -59,6 +60,12 @@ struct Settings
 
     // 왼쪽을 최신본으로 볼지. 비교 결과는 그대로 두고 추가와 삭제의 기호, 이름, 색만 서로 바꿔 보여 준다.
     bool newLeft = false;
+
+    // 움직임의 정도. 처음에는 Windows 의 "애니메이션 효과" 설정을 따른다.
+    MotionLevel motion = MOTION_FULL;
+
+    // 다른 프로그램이 파일을 바꾸면 묻지 않고 다시 읽을지. 저장하지 않은 편집이 있으면 켜져 있어도 묻는다.
+    bool autoReload = false;
 
     // 위치 막대에 코드 모양을 함께 그릴지
     bool codeMap = false;

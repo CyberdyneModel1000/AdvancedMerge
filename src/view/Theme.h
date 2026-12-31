@@ -26,6 +26,21 @@ enum DiffColor
 // 정하지 않은 색. 색은 0xRRGGBB 만 쓰므로 이 값과 겹치지 않는다.
 const UINT32 NO_COLOR = 0xFF000000;
 
+// 위아래로 색이 바뀌는 바탕. 옛 운영체제의 단추와 막대를 흉내 낼 때 쓴다.
+// upper 와 lower 까지 정하면 가운데에서 색이 뚝 끊겨 유리처럼 보인다.
+struct Shade
+{
+    UINT32 top = NO_COLOR;
+    UINT32 upper = NO_COLOR;
+    UINT32 lower = NO_COLOR;
+    UINT32 bottom = NO_COLOR;
+
+    bool IsSet() const
+    {
+        return top != NO_COLOR;
+    }
+};
+
 struct Theme
 {
     std::wstring name;
@@ -86,10 +101,33 @@ struct Theme
     // 테두리 없는 단추를 쓰는 테마인지
     bool flatButton = false;
 
-    // 편집 영역에서 고른 글자와, 목록에서 고른 줄의 바탕
+    // 단추를 튀어나온 모양으로, 입력 칸을 들어간 모양으로 그리는 테마인지 (Windows 95)
+    bool bevel = false;
+
+    // 창 제목 줄. Windows 11 에서만 적용된다.
+    UINT32 caption = NO_COLOR;
+    UINT32 captionText = NO_COLOR;
+
+    // 정하지 않으면 단색으로 칠한다
+    Shade menuShade;
+    Shade toolShade;
+    Shade statusShade;
+    Shade tabShade;
+    Shade headShade;
+    Shade buttonShade;
+    Shade hoverShade;
+    Shade primaryShade;
+    UINT32 hoverEdge = NO_COLOR;
+    UINT32 primaryEdge = NO_COLOR;
+
+    // 도구 모음만 바탕이 어두운 테마에서 쓰는 글자색. toolMuted 는 누를 수 없는 단추의 색이다.
+    UINT32 toolText = NO_COLOR;
+    UINT32 toolMuted = NO_COLOR;
+
     // 지금 탭의 바탕
     UINT32 tabBack = NO_COLOR;
 
+    // 편집 영역에서 고른 글자와, 목록에서 고른 줄의 바탕
     UINT32 selection = NO_COLOR;
     UINT32 selectBack = NO_COLOR;
 
@@ -99,7 +137,8 @@ struct Theme
 
 const std::vector<Theme>& GetThemes();
 
-// 앞쪽의 현대적인 테마(IDE, macOS, Windows 11) 수. 메뉴에서 이 뒤에 구분선을 넣는다.
+// 앞쪽의 현대적인 테마(IDE, macOS, Windows 11) 수와, 그 뒤에 오는 옛 운영체제 테마 수. 메뉴에서 이 자리에 구분선을 넣는다.
 const int MODERN_THEME_COUNT = 6;
+const int RETRO_THEME_COUNT = 5;
 
 UINT32 GetSyntaxColor(const Theme& theme, SyntaxKind kind);

@@ -106,6 +106,26 @@ public:
     void FillRect(const D2D1_RECT_F& rect, UINT32 color);
     void FillRound(const D2D1_RECT_F& rect, float corner, UINT32 color);
     void FrameRound(const D2D1_RECT_F& rect, float corner, UINT32 color, float width);
+
+    // alpha 는 0(안 보임)에서 1(불투명) 사이
+    void FillAlpha(const D2D1_RECT_F& rect, float corner, UINT32 color, float alpha);
+    void FrameAlpha(const D2D1_RECT_F& rect, float corner, UINT32 color, float width, float alpha);
+    void FillCircle(float x, float y, float radius, UINT32 color, float alpha);
+    void FrameCircle(float x, float y, float radius, UINT32 color, float width, float alpha);
+
+    // 끝이 둥근 선과, 흐리게 그리는 글자
+    void DrawStroke(float x0, float y0, float x1, float y1, UINT32 color, float width, float alpha);
+    void DrawFaded(const std::wstring& text, float x, float y, FontKind font, float size, UINT32 color, float alpha);
+
+    // 글자의 윤곽을 도형으로 만든다. 왼쪽 아래(기준선)가 원점이다. 그릴 자리는 PushMove 로 정한다.
+    ComRef<ID2D1PathGeometry> CreateTextShape(const std::wstring& text, float size, float& width, float& height);
+
+    // 도형을 칠하거나 두른다. from 에서 to 까지 가로로 가면서 색이 바뀐다.
+    void FillShape(ID2D1Geometry* shape, float from, float to, UINT32 left, UINT32 right, float alpha);
+    void FrameShape(ID2D1Geometry* shape, float from, float to, UINT32 left, UINT32 right, float line, float alpha);
+
+    // 위에서 아래로 색이 바뀌게 칠한다
+    void FillShade(const D2D1_RECT_F& rect, float corner, UINT32 top, UINT32 bottom, float alpha = 1.0f);
     void DrawLine(float x0, float y0, float x1, float y1, UINT32 color, float width);
 
     // 왼쪽 구간(leftTop~leftBottom)과 오른쪽 구간을 부드러운 곡선으로 잇는 띠를 그린다
@@ -132,6 +152,18 @@ public:
     void PushClip(const D2D1_RECT_F& rect);
     void PopClip();
 
+    // 모서리가 둥근 자리 안에만 그린다. 네모난 PushClip 보다 느리므로 물결처럼 잠깐 보이는 것에만 쓴다.
+    void PushRoundClip(const D2D1_RECT_F& rect, float corner);
+    void PopRoundClip();
+
+    // PopMove 를 부를 때까지 그리는 것을 옮기고 키운다. (x, y) 는 키울 때 움직이지 않는 점이다. 겹쳐 쓸 수 없다.
+    void PushMove(float moveX, float moveY, float scaleX, float scaleY, float x, float y);
+    void PopMove();
+
+    // 움직임이 아직 끝나지 않았다고 알린다. 창이 이번 그림을 마친 뒤 곧바로 다음 그림을 그린다.
+    void RequestFrame();
+    bool NeedsFrame() const;
+
     // 그리는 중이 아닐 때 불러도 된다. 장치가 없으면 새로 만들고, 만들 수 없으면 nullptr 을 돌려준다.
     ID2D1SolidColorBrush* GetBrush(UINT32 color);
 
@@ -148,6 +180,7 @@ private:
         float width = 0.0f;
     };
 
+    ID2D1LinearGradientBrush* GetShade(UINT32 from, UINT32 to);
     bool PrepareTarget();
     void DropTarget();
     void ChooseFonts();
@@ -162,6 +195,11 @@ private:
     ComRef<ID2D1HwndRenderTarget> m_target;
     std::unordered_map<UINT32, ComRef<ID2D1SolidColorBrush>> m_brushes;
     std::unordered_map<UINT32, ComRef<ID2D1BitmapBrush>> m_hatches;
+
+    // 위아래 두 색을 이어 붙인 값으로 찾는다
+    std::unordered_map<UINT64, ComRef<ID2D1LinearGradientBrush>> m_shades;
+    ComRef<ID2D1StrokeStyle> m_roundStroke;
+    bool m_needsFrame = false;
 
     // 이번 화면을 그리는 동안 붓을 만들지 못했다
     bool m_broken = false;

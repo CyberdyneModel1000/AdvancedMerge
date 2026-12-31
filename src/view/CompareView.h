@@ -82,6 +82,7 @@ public:
         int rebuilds = 0;
         float scroll = 0.0f;
         float sideScroll = 0.0f;
+        std::wstring symbol;
         bool selected = false;
         bool covered = false;
     };
@@ -98,8 +99,26 @@ public:
     // 선택한 글자가 걸친 행의 범위. 선택이 없으면 현재 행 하나
     void GetSelectedRows(int& begin, int& end) const;
 
+    // 줄 단위로 복사할 것이 있는지. 고른 글자가 없으면 현재 줄이 다른 줄이어야 한다.
+    bool CanCopyRows() const;
+
+    // row 나 그 뒤에서 처음 나오는 다른 줄로 간다. 없으면 그대로 둔다.
+    void GoToDifferentRow(int row);
+
     // 찾은 곳을 옅은 테두리로 표시한다. nullptr 이면 지운다.
     void SetHits(const std::vector<FindHit>* hits);
+
+    // 커서가 놓인 이름과 같은 이름을 양쪽에서 네모로 표시한다. 이름이 아닌 곳이면 표시를 지운다.
+    void MarkSymbol();
+    void ClearSymbol();
+    const std::wstring& GetSymbol() const;
+    int GetSymbolCount(Side side) const;
+
+    // 커서가 놓인 이름이 함수 호출이나 정의처럼 괄호로 이어지는지
+    bool IsFunctionSymbol() const;
+
+    // 좌우를 바꾼 직후에 부른다. 양쪽 코드가 서로 자리를 바꾸며 미끄러진다.
+    void StartSwap();
 
     // 수동 맞춤에서 먼저 고른 줄. line 이 -1 이면 없음
     void SetPendingPin(Side side, int line);
@@ -131,6 +150,16 @@ private:
 
         // 각 글자가 시작하는 가로 위치. 끝 위치까지 있어 글자 수보다 하나 많다.
         std::vector<float> chars;
+
+        // 주석과 문자열의 자리. 같은 이름을 표시할 때 건너뛴다.
+        std::vector<SyntaxSpan> quiet;
+    };
+
+    // 같은 이름이 나온 줄
+    struct SymbolLine
+    {
+        Side side = SIDE_LEFT;
+        int line = 0;
     };
 
     // 마우스 아래에 있는 복사 단추
@@ -183,9 +212,17 @@ private:
     void SelectWord();
     void DrawSelection(Side side, int row, int line, const D2D1_RECT_F& text);
 
+    // 보이는 자리와 실제 스크롤을 맞춘다. 마우스로 짚은 곳은 화면에 보이던 자리여야 한다.
+    void SettleScroll();
+    void DrawScene();
+    void DrawMovingPane(Side side);
+    void DrawSymbols(Side side, int row, int line, const D2D1_RECT_F& text);
+    std::vector<int> FindSymbol(const std::wstring& text, const std::vector<SyntaxSpan>& quiet) const;
+
     void DrawMap();
     void DrawCodeMap(const D2D1_RECT_F& map);
     void DrawPane(Side side);
+    void DrawPane(Side side, const D2D1_RECT_F& pane);
     void DrawItem(Side side, int item, const D2D1_RECT_F& pane, float top);
     void DrawMiddle();
     void DrawCopyButtons(int hunk, float center);
@@ -244,6 +281,17 @@ private:
     int m_longest = 0;
 
     float m_scroll = 0.0f;
+    CSmoothScroll m_motion;
+
+    // 좌우를 바꿀 때 남은 거리의 비율(1 에서 0 으로)과, 확대할 때 옛 크기에서 새 크기로 가는 비율
+    CAnim m_swapAnim;
+    CAnim m_zoomAnim;
+    CAnim m_buttonAnim;
+
+    std::wstring m_symbol;
+    bool m_symbolIsFunction = false;
+    std::vector<SymbolLine> m_symbolLines;
+    int m_symbolCount[SIDE_COUNT] = { 0, 0 };
     float m_sideScroll = 0.0f;
     int m_currentRow = 0;
     int m_currentHunk = -1;

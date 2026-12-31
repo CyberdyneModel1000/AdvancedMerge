@@ -33,10 +33,13 @@ add_executable(AdvancedMerge WIN32
     src/view/Canvas.cpp
     src/view/CompareView.cpp
     src/view/FolderView.cpp
+    src/view/Logo.cpp
+    src/view/Motion.cpp
     src/view/Theme.cpp
     src/view/Ui.cpp
     src/app/CrashLog.cpp
     src/app/Dialogs.cpp
+    src/app/DiskWatch.cpp
     src/app/FilePage.cpp
     src/app/FolderPage.cpp
     src/app/GitPage.cpp

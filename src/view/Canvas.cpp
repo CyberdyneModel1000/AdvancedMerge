@@ -133,6 +133,7 @@ void CCanvas::DropTarget()
 {
     m_brushes.clear();
     m_hatches.clear();
+    m_shades.clear();
     m_target.Reset();
 }
 
@@ -140,6 +141,7 @@ bool CCanvas::Begin()
 {
     // 붓을 하나도 만들 수 없는 상태라면 그리기를 시작하지 않는다
     m_broken = false;
+    m_needsFrame = false;
     if (GetBrush(0x000000) == nullptr)
     {
         DropTarget();
@@ -215,6 +217,196 @@ void CCanvas::FrameRound(const D2D1_RECT_F& rect, float corner, UINT32 color, fl
     D2D1_RECT_F inner = D2D1::RectF(rect.left + half, rect.top + half, rect.right - half, rect.bottom - half);
 
     m_target->DrawRoundedRectangle(D2D1::RoundedRect(inner, corner, corner), GetBrush(color), width);
+}
+
+void CCanvas::FillAlpha(const D2D1_RECT_F& rect, float corner, UINT32 color, float alpha)
+{
+    ID2D1SolidColorBrush* brush = GetBrush(color);
+
+    // 붓은 다른 곳과 함께 쓰므로 쓴 뒤에 되돌려 놓는다
+    brush->SetOpacity(alpha);
+    m_target->FillRoundedRectangle(D2D1::RoundedRect(rect, corner, corner), brush);
+    brush->SetOpacity(1.0f);
+}
+
+void CCanvas::FrameAlpha(const D2D1_RECT_F& rect, float corner, UINT32 color, float width, float alpha)
+{
+    ID2D1SolidColorBrush* brush = GetBrush(color);
+
+    brush->SetOpacity(alpha);
+    FrameRound(rect, corner, color, width);
+    brush->SetOpacity(1.0f);
+}
+
+void CCanvas::FillCircle(float x, float y, float radius, UINT32 color, float alpha)
+{
+    ID2D1SolidColorBrush* brush = GetBrush(color);
+
+    brush->SetOpacity(alpha);
+    m_target->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x, y), radius, radius), brush);
+    brush->SetOpacity(1.0f);
+}
+
+void CCanvas::FrameCircle(float x, float y, float radius, UINT32 color, float width, float alpha)
+{
+    ID2D1SolidColorBrush* brush = GetBrush(color);
+
+    brush->SetOpacity(alpha);
+    m_target->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(x, y), radius, radius), brush, width);
+    brush->SetOpacity(1.0f);
+}
+
+// 두 색을 잇는 붓. 만들지 못하면 nullptr 을 돌려주고 이번 화면은 End 에서 버린다.
+ID2D1LinearGradientBrush* CCanvas::GetShade(UINT32 from, UINT32 to)
+{
+    UINT64 key = (static_cast<UINT64>(from) << 32) | to;
+    ComRef<ID2D1LinearGradientBrush>& brush = m_shades[key];
+
+    if (brush.Get() == nullptr)
+    {
+        D2D1_GRADIENT_STOP stops[] = { { 0.0f, D2D1::ColorF(from) }, { 1.0f, D2D1::ColorF(to) } };
+        D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES line = D2D1::LinearGradientBrushProperties(D2D1::Point2F(0.0f, 0.0f), D2D1::Point2F(0.0f, 1.0f));
+        ComRef<ID2D1GradientStopCollection> colors;
+
+        if (FAILED(m_target->CreateGradientStopCollection(stops, ARRAYSIZE(stops), D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP, colors.Put()))
+            || FAILED(m_target->CreateLinearGradientBrush(line, D2D1::BrushProperties(), colors.Get(), brush.Put())))
+        {
+            m_broken = true;
+        }
+    }
+    return brush.Get();
+}
+
+void CCanvas::FillShade(const D2D1_RECT_F& rect, float corner, UINT32 top, UINT32 bottom, float alpha)
+{
+    ID2D1LinearGradientBrush* brush = GetShade(top, bottom);
+
+    if (brush == nullptr)
+    {
+        return;
+    }
+    brush->SetStartPoint(D2D1::Point2F(0.0f, rect.top));
+    brush->SetEndPoint(D2D1::Point2F(0.0f, rect.bottom));
+    brush->SetOpacity(alpha);
+    m_target->FillRoundedRectangle(D2D1::RoundedRect(rect, corner, corner), brush);
+}
+
+void CCanvas::DrawStroke(float x0, float y0, float x1, float y1, UINT32 color, float width, float alpha)
+{
+    ID2D1SolidColorBrush* brush = GetBrush(color);
+
+    if (m_roundStroke.Get() == nullptr)
+    {
+        m_factory->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND), nullptr, 0, m_roundStroke.Put());
+    }
+    brush->SetOpacity(alpha);
+    m_target->DrawLine(D2D1::Point2F(x0, y0), D2D1::Point2F(x1, y1), brush, width, m_roundStroke.Get());
+    brush->SetOpacity(1.0f);
+}
+
+void CCanvas::DrawFaded(const std::wstring& text, float x, float y, FontKind font, float size, UINT32 color, float alpha)
+{
+    const CachedText& cached = GetText(text, font, size, size * 1.4f);
+    ID2D1SolidColorBrush* brush = GetBrush(color);
+
+    if (cached.layout.Get() == nullptr)
+    {
+        return;
+    }
+    brush->SetOpacity(alpha);
+    m_target->DrawTextLayout(D2D1::Point2F(x, y), cached.layout.Get(), brush);
+    brush->SetOpacity(1.0f);
+}
+
+ComRef<ID2D1PathGeometry> CCanvas::CreateTextShape(const std::wstring& text, float size, float& width, float& height)
+{
+    ComRef<ID2D1PathGeometry> shape;
+    ComRef<ID2D1PathGeometry> empty;
+    ComRef<ID2D1GeometrySink> sink;
+    ComRef<IDWriteFontCollection> fonts;
+    ComRef<IDWriteFontFamily> family;
+    ComRef<IDWriteFont> font;
+    ComRef<IDWriteFontFace> face;
+    UINT32 index = 0;
+    BOOL exists = FALSE;
+
+    width = 0.0f;
+    height = 0.0f;
+    if (FAILED(m_write->GetSystemFontCollection(fonts.Put(), FALSE)))
+    {
+        return empty;
+    }
+    fonts->FindFamilyName(L"Segoe UI", &index, &exists);
+    if (!exists)
+    {
+        fonts->FindFamilyName(m_uiFont.c_str(), &index, &exists);
+    }
+    if (!exists || FAILED(fonts->GetFontFamily(index, family.Put())))
+    {
+        return empty;
+    }
+    if (FAILED(family->GetFirstMatchingFont(DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, font.Put())) || FAILED(font->CreateFontFace(face.Put())))
+    {
+        return empty;
+    }
+
+    UINT32 count = static_cast<UINT32>(text.size());
+    std::vector<UINT32> codes(text.begin(), text.end());
+    std::vector<UINT16> glyphs(count, 0);
+    std::vector<DWRITE_GLYPH_METRICS> metrics(count);
+    std::vector<float> advances(count, 0.0f);
+    DWRITE_FONT_METRICS common = {};
+
+    face->GetMetrics(&common);
+    if (count == 0 || common.designUnitsPerEm == 0 || FAILED(face->GetGlyphIndices(&codes[0], count, &glyphs[0])) || FAILED(face->GetDesignGlyphMetrics(&glyphs[0], count, &metrics[0], FALSE)))
+    {
+        return empty;
+    }
+    for (UINT32 i = 0; i < count; ++i)
+    {
+        advances[i] = metrics[i].advanceWidth * size / common.designUnitsPerEm;
+        width += advances[i];
+    }
+    height = common.capHeight * size / common.designUnitsPerEm;
+
+    if (FAILED(m_factory->CreatePathGeometry(shape.Put())) || FAILED(shape->Open(sink.Put())))
+    {
+        return empty;
+    }
+    HRESULT result = face->GetGlyphRunOutline(size, &glyphs[0], &advances[0], nullptr, count, FALSE, FALSE, sink.Get());
+    if (FAILED(sink->Close()) || FAILED(result))
+    {
+        return empty;
+    }
+    return shape;
+}
+
+void CCanvas::FillShape(ID2D1Geometry* shape, float from, float to, UINT32 left, UINT32 right, float alpha)
+{
+    ID2D1LinearGradientBrush* brush = GetShade(left, right);
+
+    if (brush == nullptr)
+    {
+        return;
+    }
+    brush->SetStartPoint(D2D1::Point2F(from, 0.0f));
+    brush->SetEndPoint(D2D1::Point2F(to, 0.0f));
+    brush->SetOpacity(alpha);
+    m_target->FillGeometry(shape, brush);
+}
+
+void CCanvas::FrameShape(ID2D1Geometry* shape, float from, float to, UINT32 left, UINT32 right, float line, float alpha)
+{
+    ID2D1LinearGradientBrush* brush = GetShade(left, right);
+
+    if (brush == nullptr)
+    {
+        return;
+    }
+    brush->SetStartPoint(D2D1::Point2F(from, 0.0f));
+    brush->SetEndPoint(D2D1::Point2F(to, 0.0f));
+    brush->SetOpacity(alpha);
+    m_target->DrawGeometry(shape, brush, line);
 }
 
 void CCanvas::DrawLine(float x0, float y0, float x1, float y1, UINT32 color, float width)
@@ -446,6 +638,40 @@ void CCanvas::PushClip(const D2D1_RECT_F& rect)
 void CCanvas::PopClip()
 {
     m_target->PopAxisAlignedClip();
+}
+
+void CCanvas::PushRoundClip(const D2D1_RECT_F& rect, float corner)
+{
+    ComRef<ID2D1RoundedRectangleGeometry> shape;
+
+    // 모양을 만들지 못하면 네모난 자리로 대신한다. 짝이 맞아야 하므로 어느 쪽이든 레이어는 하나 쌓는다.
+    m_factory->CreateRoundedRectangleGeometry(D2D1::RoundedRect(rect, corner, corner), shape.Put());
+    m_target->PushLayer(D2D1::LayerParameters(rect, shape.Get()), nullptr);
+}
+
+void CCanvas::PopRoundClip()
+{
+    m_target->PopLayer();
+}
+
+void CCanvas::PushMove(float moveX, float moveY, float scaleX, float scaleY, float x, float y)
+{
+    m_target->SetTransform(D2D1::Matrix3x2F::Scale(scaleX, scaleY, D2D1::Point2F(x, y)) * D2D1::Matrix3x2F::Translation(moveX, moveY));
+}
+
+void CCanvas::PopMove()
+{
+    m_target->SetTransform(D2D1::Matrix3x2F::Identity());
+}
+
+void CCanvas::RequestFrame()
+{
+    m_needsFrame = true;
+}
+
+bool CCanvas::NeedsFrame() const
+{
+    return m_needsFrame;
 }
 
 float CCanvas::GetScale() const

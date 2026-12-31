@@ -87,6 +87,10 @@ private:
     void UpdateRecovery();
     void StartCompare();
     static void RunCompareThread(std::shared_ptr<CompareJob> job, HWND window, int page);
+    // 다른 프로그램이 바꾼 파일을 다루는 알림 줄
+    void UpdateDiskState();
+    void DrawNotice();
+    bool ReloadChanged();
     void CopyToClipboard();
     void Paste();
     bool SaveSide(Side side);
@@ -112,6 +116,11 @@ private:
     // 뒤쪽 스레드에서 도는 비교. 없으면 비어 있다.
     std::shared_ptr<CompareJob> m_job;
     std::thread m_thread;
-    bool m_asking = false;
-    ULONGLONG m_askedTime = 0;
+
+    // 디스크의 내용이 읽어 둔 것과 다른 쪽
+    bool m_changed[SIDE_COUNT] = { false, false };
+    CAnim m_noticeAnim;
+
+    // 글자를 고치지 않고 커서만 옮겼는지. 손을 멈추면 그 자리의 이름을 표시한다.
+    bool m_caretMoved = false;
 };
