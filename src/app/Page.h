@@ -139,6 +139,18 @@ public:
         return false;
     }
 
+    // 0.5초마다 불린다. 진행 상황처럼 저절로 바뀌는 것이 있어 다시 그려야 하면 true
+    virtual bool OnTick()
+    {
+        return false;
+    }
+
+    // 마우스가 그 자리에 있을 때의 모양
+    virtual LPCWSTR GetCursorShape(float, float) const
+    {
+        return IDC_ARROW;
+    }
+
     // 입력이 잠깐 멈췄을 때
     virtual void OnIdle()
     {
@@ -217,6 +229,8 @@ bool IsFolderPath(const std::wstring& path);
 std::wstring AskOpenFile(HWND owner, const wchar_t* title);
 std::wstring AskSaveFile(HWND owner, const std::wstring& initial, const wchar_t* filter);
 std::wstring AskFolder(HWND owner, const wchar_t* title);
+
+void SetClipboardText(HWND owner, const std::wstring& text);
 
 // 글 한 줄을 받는 작은 창. 취소하면 false
 bool AskText(HWND owner, const std::wstring& title, const std::wstring& label, std::wstring& text);

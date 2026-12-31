@@ -527,6 +527,10 @@ LRESULT CMainWindow::OnMessage(UINT message, WPARAM wp, LPARAM lp)
         {
             RedrawLine();
         }
+        if (wp == TIMER_BLINK && page != nullptr && page->OnTick())
+        {
+            Redraw();
+        }
         if (wp == TIMER_IDLE)
         {
             KillTimer(m_window, TIMER_IDLE);
@@ -643,6 +647,10 @@ LRESULT CMainWindow::OnMessage(UINT message, WPARAM wp, LPARAM lp)
             else if (m_drag == DRAG_BOTTOM_SPLIT || (m_settings.showBottom && std::abs(m_mouseY - m_bottomRect.top + SPLIT / 2.0f) < SPLIT))
             {
                 cursor = IDC_SIZENS;
+            }
+            else if (GetPage() != nullptr && IsInside(m_pageRect, m_mouseX, m_mouseY))
+            {
+                cursor = GetPage()->GetCursorShape(m_mouseX, m_mouseY);
             }
             SetCursor(LoadCursorW(nullptr, cursor));
             return TRUE;
@@ -2501,24 +2509,53 @@ void CMainWindow::DrawBusyWave()
 // 열린 탭이 없을 때의 화면
 void CMainWindow::DrawEmpty()
 {
-    static const wchar_t* const names[] = { L"파일 비교", L"폴더 비교", L"3-way 병합", L"저장소 열기" };
-    static const int commands[] = { CMD_OPEN_FILES, CMD_OPEN_FOLDERS, CMD_OPEN_MERGE, CMD_OPEN_GIT };
+    // 하는 일은 크게 둘이다. 코드 비교와 저장소 관리를 묶음으로 나눠 보여 준다.
+    static const struct
+    {
+        const wchar_t* name;
+        int command;
+        int group;
+    } items[] =
+    {
+        { L"파일 비교", CMD_OPEN_FILES, 0 },
+        { L"폴더 비교", CMD_OPEN_FOLDERS, 0 },
+        { L"3-way 병합", CMD_OPEN_MERGE, 0 },
+        { L"저장소 열기", CMD_OPEN_GIT, 1 },
+        { L"저장소 복제", CMD_GIT_CLONE, 1 }
+    };
+    static const wchar_t* const titles[] = { L"비교", L"저장소 (Git)" };
+    static const wchar_t* const notes[] = { L"파일이나 폴더 두 개를 창에 끌어 놓아도 됩니다", L"공유폴더와 GitHub 같은 서버를 모두 쓸 수 있습니다" };
+    static const float counts[] = { 3.0f, 2.0f };
+    const float BUTTON = 112.0f;
+    const float STEP = 120.0f;
+    const float GAP = 48.0f;
 
     const Theme& theme = m_settings.GetTheme();
-    float middle = (m_pageRect.left + m_pageRect.right) / 2.0f;
     float height = m_pageRect.bottom - m_pageRect.top;
-    float top = m_pageRect.top + height * 0.60f;
+    float top = m_pageRect.top + height * 0.62f;
+    float width = STEP * 5.0f - (STEP - BUTTON) * 2.0f + GAP;
+    float left = std::floor((m_pageRect.left + m_pageRect.right - width) / 2.0f);
 
     m_canvas.FillRect(m_pageRect, theme.background);
     m_logo.Draw(m_pageRect, m_pageRect.top + height * 0.36f, GetForegroundWindow() == m_window);
-    m_canvas.DrawText(L"파일이나 폴더 두 개를 끌어 놓으십시오", D2D1::RectF(m_pageRect.left, top, m_pageRect.right, top + 28.0f), FONT_UI, 15.0f, TEXT_CENTER, theme.muted);
-    for (size_t i = 0; i < ARRAYSIZE(names); ++i)
+    for (int group = 0; group < 2; ++group)
     {
-        float left = middle - 254.0f + i * 128.0f;
+        float right = left + counts[group] * STEP - (STEP - BUTTON);
+        float x = left;
 
-        // 로고의 조각이 단추 뒤로 지나가도 글자가 읽히게 한다
-        m_canvas.FillAlpha(D2D1::RectF(left, top + 48.0f, left + 120.0f, top + 80.0f), std::min(theme.corner, 6.0f), theme.background, 0.85f);
-        m_ui.TextButton(D2D1::RectF(left, top + 48.0f, left + 120.0f, top + 80.0f), names[i], commands[i], 0);
+        // 로고의 조각이 뒤로 지나가도 글자가 읽히게 한다
+        m_canvas.FillAlpha(D2D1::RectF(left - 12.0f, top, right + 12.0f, top + 104.0f), std::min(theme.corner, 6.0f), theme.background, 0.85f);
+        m_canvas.DrawText(titles[group], D2D1::RectF(left, top + 4.0f, right, top + 28.0f), FONT_UI, 14.0f, TEXT_LEFT, theme.text);
+        for (const auto& item : items)
+        {
+            if (item.group == group)
+            {
+                m_ui.TextButton(D2D1::RectF(x, top + 34.0f, x + BUTTON, top + 66.0f), item.name, item.command, 0);
+                x += STEP;
+            }
+        }
+        m_canvas.DrawText(notes[group], D2D1::RectF(left, top + 72.0f, right + 70.0f, top + 94.0f), FONT_UI, 12.0f, TEXT_LEFT, theme.muted);
+        left = right + GAP;
     }
 }
 
@@ -2892,8 +2929,10 @@ HMENU CMainWindow::BuildMenu(MenuId id) const
         break;
     case MENU_GIT:
         AddMenuItem(menu, CMD_OPEN_GIT, L"저장소 열기 또는 만들기...");
-        AddMenuItem(menu, CMD_GIT_SHARE, L"공유폴더에 올리기...");
         AddMenuItem(menu, CMD_GIT_CLONE, L"저장소 복제...");
+        AddMenuItem(menu, CMD_NONE, nullptr);
+        AddMenuItem(menu, CMD_GIT_REMOTE_ADD, L"원격 저장소 연결...");
+        AddMenuItem(menu, CMD_GIT_SHARE, L"공유폴더에 원본 저장소 만들기...");
         AddMenuItem(menu, CMD_GIT_IGNORE, L"Visual Studio용 .gitignore 만들기");
         AddMenuItem(menu, CMD_NONE, nullptr);
         AddMenuItem(menu, CMD_GIT_FETCH, L"가져오기");
@@ -2903,6 +2942,7 @@ HMENU CMainWindow::BuildMenu(MenuId id) const
         AddMenuItem(menu, CMD_GIT_NEW_BRANCH, L"새 브랜치...");
         AddMenuItem(menu, CMD_GIT_SWITCH, L"고른 브랜치로 옮겨 가기");
         AddMenuItem(menu, CMD_GIT_MERGE, L"고른 브랜치 합치기...");
+        AddMenuItem(menu, CMD_GIT_STASH, L"고친 내용 치워 두기...");
         break;
     case MENU_TOOL:
         AddMenuItem(menu, CMD_SETTINGS, L"설정...");

@@ -73,6 +73,7 @@
     <ClCompile Include="src\core\Report.cpp" />
     <ClCompile Include="src\app\FilePage.cpp" />
     <ClCompile Include="src\app\FolderPage.cpp" />
+    <ClCompile Include="src\app\GitAction.cpp" />
     <ClCompile Include="src\app\GitPage.cpp" />
     <ClCompile Include="src\app\GitShare.cpp" />
     <ClCompile Include="src\app\MergePage.cpp" />
@@ -86,6 +87,9 @@
     <ClCompile Include="src\view\FolderView.cpp" />
     <ClCompile Include="src\view\Logo.cpp" />
     <ClCompile Include="src\view\Motion.cpp" />
+    <ClCompile Include="src\view\PatchView.cpp" />
+    <ClCompile Include="src\core\GitState.cpp" />
+    <ClCompile Include="src\core\Patch.cpp" />
     <ClCompile Include="src\view\Theme.cpp" />
     <ClCompile Include="src\app\Main.cpp" />
     <ClCompile Include="src\app\MainWindow.cpp" />
@@ -121,6 +125,9 @@
     <ClInclude Include="src\app\DiskWatch.h" />
     <ClInclude Include="src\view\Logo.h" />
     <ClInclude Include="src\view\Motion.h" />
+    <ClInclude Include="src\view\PatchView.h" />
+    <ClInclude Include="src\core\GitState.h" />
+    <ClInclude Include="src\core\Patch.h" />
     <ClInclude Include="src\view\Theme.h" />
     <ClInclude Include="src\app\MainWindow.h" />
     <ClInclude Include="src\app\Settings.h" />

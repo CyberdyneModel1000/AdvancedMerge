@@ -642,21 +642,7 @@ void CFilePage::CopyToClipboard()
         text += L"\r\n";
     }
 
-    HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, (text.size() + 1) * sizeof(wchar_t));
-    if (memory == nullptr)
-    {
-        return;
-    }
-    memcpy(GlobalLock(memory), text.c_str(), (text.size() + 1) * sizeof(wchar_t));
-    GlobalUnlock(memory);
-    if (!OpenClipboard(m_host.GetWindow()))
-    {
-        GlobalFree(memory);
-        return;
-    }
-    EmptyClipboard();
-    SetClipboardData(CF_UNICODETEXT, memory);
-    CloseClipboard();
+    SetClipboardText(m_host.GetWindow(), text);
 }
 
 void CFilePage::Paste()

@@ -171,6 +171,9 @@ struct GridRow
     // 첫 칸 앞에 그릴 색 표시. NO_COLOR 면 그리지 않는다.
     UINT32 mark = NO_COLOR;
     bool bold = false;
+
+    // 묶음의 제목. 흐리게 그리고 고를 수 없다.
+    bool isTitle = false;
 };
 
 class CGrid

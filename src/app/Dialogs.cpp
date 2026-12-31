@@ -86,6 +86,26 @@ std::wstring AskFolder(HWND owner, const wchar_t* title)
     return folder;
 }
 
+void SetClipboardText(HWND owner, const std::wstring& text)
+{
+    HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, (text.size() + 1) * sizeof(wchar_t));
+
+    if (memory == nullptr)
+    {
+        return;
+    }
+    memcpy(GlobalLock(memory), text.c_str(), (text.size() + 1) * sizeof(wchar_t));
+    GlobalUnlock(memory);
+    if (!OpenClipboard(owner))
+    {
+        GlobalFree(memory);
+        return;
+    }
+    EmptyClipboard();
+    SetClipboardData(CF_UNICODETEXT, memory);
+    CloseClipboard();
+}
+
 struct TextDialog
 {
     std::wstring title;

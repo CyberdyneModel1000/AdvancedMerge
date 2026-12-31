@@ -605,6 +605,31 @@ void CCanvas::DrawLayout(IDWriteTextLayout* layout, float x, float y, UINT32 col
     m_target->DrawTextLayout(D2D1::Point2F(x, y), layout, GetBrush(color));
 }
 
+// n 번째 글자가 시작하는 가로 위치를 모두 구한다. 글자 여러 개가 한 덩어리로 그려지면 같은 위치를 갖는다.
+std::vector<float> CCanvas::GetCharPositions(IDWriteTextLayout* layout, size_t length)
+{
+    std::vector<float> positions;
+    UINT32 count = 0;
+    float x = 0.0f;
+
+    layout->GetClusterMetrics(nullptr, 0, &count);
+    std::vector<DWRITE_CLUSTER_METRICS> clusters(count);
+    if (count > 0)
+    {
+        layout->GetClusterMetrics(&clusters[0], count, &count);
+    }
+
+    for (const DWRITE_CLUSTER_METRICS& cluster : clusters)
+    {
+        positions.insert(positions.end(), cluster.length, x);
+        x += cluster.width;
+    }
+
+    // 끝 위치까지 물어볼 수 있도록 한 칸 더 채운다
+    positions.resize(length + 1, x);
+    return positions;
+}
+
 ComRef<ID2D1Bitmap> CCanvas::CreatePicture(const std::vector<UINT32>& pixels, int width, int height)
 {
     ComRef<ID2D1Bitmap> picture;

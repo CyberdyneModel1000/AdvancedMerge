@@ -159,21 +159,82 @@ static ProcessResult Share(IHost& host, const std::wstring& root, const std::wst
     return result;
 }
 
-static void CloneThread(const std::wstring* address, const std::wstring* folder, ProcessResult* result, CWaiting* waiting)
+// 복제는 몇 분씩 걸릴 수 있어 진행 상황과 취소 단추가 있는 창을 띄운다
+struct CloneDialog
 {
-    *result = CloneTo(*address, *folder);
-    waiting->Finish();
+    std::wstring address;
+    std::wstring folder;
+    CProcessControl control;
+    ProcessResult result;
+    std::thread thread;
+    HWND window = nullptr;
+};
+
+static const UINT WM_CLONE_DONE = WM_APP + 1;
+static const int CLONE_TEXT = 101;
+static const UINT_PTR CLONE_TIMER = 1;
+
+static void CloneThread(CloneDialog* dialog)
+{
+    dialog->result = CloneTo(dialog->address, dialog->folder, &dialog->control);
+    PostMessageW(dialog->window, WM_CLONE_DONE, 0, 0);
 }
 
-static ProcessResult Clone(IHost& host, const std::wstring& address, const std::wstring& folder)
+static INT_PTR CALLBACK CloneDialogProc(HWND window, UINT message, WPARAM wp, LPARAM lp)
 {
-    ProcessResult result;
-    CWaiting waiting(host, L"저장소를 복제하고 있습니다");
-    std::thread thread(CloneThread, &address, &folder, &result, &waiting);
+    CloneDialog* dialog = reinterpret_cast<CloneDialog*>(GetWindowLongPtrW(window, DWLP_USER));
 
-    waiting.Wait();
-    thread.join();
-    return result;
+    switch (message)
+    {
+    case WM_INITDIALOG:
+        dialog = reinterpret_cast<CloneDialog*>(lp);
+        SetWindowLongPtrW(window, DWLP_USER, lp);
+        SetWindowTextW(window, L"저장소 복제");
+        SetDlgItemTextW(window, CLONE_TEXT, L"서버에 연결하고 있습니다");
+        SetDlgItemTextW(window, IDCANCEL, L"그만두기");
+        SetTimer(window, CLONE_TIMER, 200, nullptr);
+        dialog->window = window;
+        dialog->thread = std::thread(CloneThread, dialog);
+        return TRUE;
+    case WM_TIMER:
+    {
+        std::wstring text = GetProgressText(dialog->control.GetStatus());
+        if (!text.empty() && !dialog->control.IsCanceled())
+        {
+            SetDlgItemTextW(window, CLONE_TEXT, text.c_str());
+        }
+        return TRUE;
+    }
+    case WM_COMMAND:
+        if (LOWORD(wp) == IDCANCEL)
+        {
+            // 창은 git 이 끝나고 만들던 폴더를 지운 뒤에 닫는다
+            dialog->control.Cancel();
+            EnableWindow(GetDlgItem(window, IDCANCEL), FALSE);
+            SetDlgItemTextW(window, CLONE_TEXT, L"정리하고 있습니다");
+        }
+        return TRUE;
+    case WM_CLONE_DONE:
+        EndDialog(window, 0);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+// 그만두었으면 canceled 가 true 이다
+static ProcessResult Clone(IHost& host, const std::wstring& address, const std::wstring& folder, bool& canceled)
+{
+    CloneDialog dialog;
+
+    dialog.address = address;
+    dialog.folder = folder;
+    DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(201), host.GetWindow(), CloneDialogProc, reinterpret_cast<LPARAM>(&dialog));
+    if (dialog.thread.joinable())
+    {
+        dialog.thread.join();
+    }
+    canceled = dialog.control.IsCanceled();
+    return dialog.result;
 }
 
 bool AskIdentity(IHost& host, const std::wstring& folder)
@@ -397,17 +458,12 @@ std::wstring CloneRepository(IHost& host, const std::wstring& start)
 {
     std::wstring address = start;
 
-    if (address.empty() && !AskText(host.GetWindow(), L"저장소 복제", L"원본 저장소의 위치 (공유폴더 경로 또는 주소)", address))
+    if (address.empty() && !AskText(host.GetWindow(), L"저장소 복제", L"원본 저장소의 위치 (https 주소, SSH 주소, 공유폴더 경로)", address))
     {
         return std::wstring();
     }
 
-    // 탐색기에서 경로로 복사하면 따옴표가 붙어 온다
-    address.erase(std::remove(address.begin(), address.end(), L'"'), address.end());
-    while (address.size() > 3 && (address.back() == L'\\' || address.back() == L'/' || address.back() == L' '))
-    {
-        address.pop_back();
-    }
+    address = CleanAddress(address);
     if (address.empty())
     {
         return std::wstring();
@@ -419,7 +475,7 @@ std::wstring CloneRepository(IHost& host, const std::wstring& start)
         return std::wstring();
     }
 
-    std::wstring name = address.substr(address.find_last_of(L"\\/") + 1);
+    std::wstring name = address.substr(address.find_last_of(L"\\/:") + 1);
     if (name.size() > 4 && name.compare(name.size() - 4, 4, L".git") == 0)
     {
         name.resize(name.size() - 4);
@@ -436,14 +492,20 @@ std::wstring CloneRepository(IHost& host, const std::wstring& start)
         return std::wstring();
     }
 
-    ProcessResult result = Clone(host, address, folder);
-    if (result.exitCode != 0 && TrustFolder(host, result))
+    bool canceled = false;
+    ProcessResult result = Clone(host, address, folder, canceled);
+    if (result.exitCode != 0 && !canceled && TrustFolder(host, result))
     {
-        result = Clone(host, address, folder);
+        result = Clone(host, address, folder, canceled);
+    }
+    if (canceled)
+    {
+        host.SetMessage(L"복제를 그만두었습니다");
+        return std::wstring();
     }
     if (result.exitCode != 0)
     {
-        host.ShowError(L"복제하지 못했습니다.\n\n" + GetGitError(result));
+        host.ShowError(L"복제하지 못했습니다.\n\n" + ExplainGitError(result));
         return std::wstring();
     }
     return folder;

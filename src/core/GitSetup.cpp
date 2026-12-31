@@ -9,13 +9,13 @@
 #include <map>
 #include <set>
 
-ProcessResult RunGit(const std::wstring& folder, const std::vector<std::wstring>& arguments, const std::string& input)
+ProcessResult RunGit(const std::wstring& folder, const std::vector<std::wstring>& arguments, const std::string& input, CProcessControl* control)
 {
     // 한글 파일 이름을 숫자로 바꾸지 않고 그대로 받는다
     std::vector<std::wstring> all = { L"-c", L"core.quotepath=false" };
 
     all.insert(all.end(), arguments.begin(), arguments.end());
-    return RunProcess(L"git", all, folder, input);
+    return RunProcess(L"git", all, folder, input, control);
 }
 
 std::wstring GetGitError(const ProcessResult& result)
@@ -30,6 +30,160 @@ std::wstring GetGitError(const ProcessResult& result)
         text = Utf8ToWide(result.output);
     }
     return text;
+}
+
+bool IsPushRejected(const ProcessResult& result)
+{
+    return result.error.find("[rejected]") != std::string::npos && (result.error.find("fetch first") != std::string::npos || result.error.find("non-fast-forward") != std::string::npos);
+}
+
+std::wstring ExplainGitError(const ProcessResult& result)
+{
+    static const struct
+    {
+        const char* sign;
+        const wchar_t* text;
+    } reasons[] =
+    {
+        { "Host key verification failed", L"처음 접속하는 SSH 서버입니다. 명령 창에서 ssh -T git@서버주소 를 한 번 실행해 서버를 확인한 뒤 다시 하십시오." },
+        { "Permission denied (publickey", L"SSH 키로 로그인하지 못했습니다. 서버에 이 PC의 공개 키를 등록했는지 확인하거나, https 주소를 쓰십시오." },
+        { "Authentication failed", L"로그인하지 못했습니다. 계정과 권한을 확인하고 다시 하면 로그인 창이 뜹니다." },
+        { "could not read Username", L"로그인이 필요한데 로그인 창을 띄우지 못했습니다. Git for Windows 를 최신판으로 설치하면 로그인 창이 함께 설치됩니다." },
+        { "could not read Password", L"로그인이 필요한데 로그인 창을 띄우지 못했습니다. Git for Windows 를 최신판으로 설치하면 로그인 창이 함께 설치됩니다." },
+        { "returned error: 403", L"이 저장소에 쓸 권한이 없습니다. 로그인한 계정이 맞는지 확인하십시오." },
+        { "Repository not found", L"저장소를 찾을 수 없습니다. 주소가 틀렸거나, 비공개 저장소라 볼 권한이 없습니다." },
+        { "returned error: 404", L"저장소를 찾을 수 없습니다. 주소가 틀렸거나, 비공개 저장소라 볼 권한이 없습니다." },
+        { "' not found", L"저장소를 찾을 수 없습니다. 주소가 틀렸거나, 비공개 저장소라 볼 권한이 없습니다." },
+        { "protected branch", L"서버가 이 브랜치에 직접 올리는 것을 막아 두었습니다. 새 브랜치로 올리십시오." },
+        { "Could not resolve host", L"서버를 찾지 못했습니다. 인터넷 연결과 주소를 확인하십시오." },
+        { "SSL certificate problem", L"서버의 인증서를 확인하지 못했습니다. 사내 서버라면 관리자에게 인증서 등록을 문의하십시오." },
+        { "Failed to connect", L"서버에 연결하지 못했습니다. 인터넷 연결, 방화벽, 프록시 설정을 확인하십시오." },
+        { "timed out", L"서버가 대답하지 않습니다. 인터넷 연결을 확인하고 잠시 뒤에 다시 하십시오." },
+        { "does not appear to be a git repository", L"원격 저장소가 그 위치에 없습니다. 원격의 주소를 확인하십시오." },
+        { "No configured push destination", L"연결된 원격 저장소가 없습니다. 왼쪽 목록에서 원격을 추가하십시오." },
+        { "There is no tracking information", L"이 브랜치는 원격 브랜치와 연결되어 있지 않습니다. 먼저 올리기를 하면 연결됩니다." },
+        { "but no such ref was fetched", L"원격에 같은 이름의 브랜치가 없습니다. 먼저 올리기를 하십시오." },
+        { "would be overwritten by", L"커밋하지 않은 변경과 겹쳐서 멈췄습니다. 먼저 커밋하거나 치워 둔 뒤 다시 하십시오." },
+        { "Please commit your changes or stash them", L"커밋하지 않은 변경과 겹쳐서 멈췄습니다. 먼저 커밋하거나 치워 둔 뒤 다시 하십시오." },
+        { "CONFLICT", L"같은 곳을 서로 다르게 고쳐서 충돌이 났습니다. 충돌 표시가 있는 파일을 두 번 눌러 합치십시오." },
+        { "unmerged files", L"아직 해결하지 않은 충돌이 있습니다. 충돌 표시가 있는 파일을 먼저 합치십시오." },
+        { "index.lock", L"다른 Git 작업이 진행 중입니다. Visual Studio 나 다른 Git 프로그램이 일을 마친 뒤 다시 하십시오." },
+        { "is not fully merged", L"아직 합치지 않은 커밋이 있는 브랜치입니다." },
+        { "already exists", L"같은 이름이 이미 있습니다." },
+        { "is not a valid", L"쓸 수 없는 이름입니다. 공백과 특수 문자를 빼 보십시오." },
+        { "nothing to commit", L"커밋할 변경이 없습니다." }
+    };
+    std::wstring original = GetGitError(result);
+    std::string all = result.error + result.output;
+
+    if (IsPushRejected(result))
+    {
+        return L"다른 사람이 먼저 올린 것이 있어 거절되었습니다. 받은 뒤에 다시 올리십시오.";
+    }
+    for (const auto& reason : reasons)
+    {
+        if (all.find(reason.sign) != std::string::npos)
+        {
+            return std::wstring(reason.text) + L"\n\n" + original;
+        }
+    }
+    return original;
+}
+
+std::wstring GetProgressText(const std::string& status)
+{
+    static const struct
+    {
+        const char* sign;
+        const wchar_t* text;
+    } steps[] =
+    {
+        { "Receiving objects", L"받는 중" },
+        { "Writing objects", L"보내는 중" },
+        { "Resolving deltas", L"정리하는 중" },
+        { "Counting objects", L"준비하는 중" },
+        { "Compressing objects", L"준비하는 중" },
+        { "Enumerating objects", L"준비하는 중" },
+        { "Updating files", L"파일을 푸는 중" }
+    };
+
+    for (const auto& step : steps)
+    {
+        size_t at = status.find(step.sign);
+        if (at == std::string::npos)
+        {
+            continue;
+        }
+
+        std::wstring text = step.text;
+        size_t percent = status.find('%', at);
+        if (percent != std::string::npos)
+        {
+            size_t begin = status.find_last_not_of("0123456789", percent - 1) + 1;
+            text += L" " + Utf8ToWide(status.substr(begin, percent - begin)) + L"%";
+        }
+        return text;
+    }
+    return std::wstring();
+}
+
+std::wstring CleanAddress(const std::wstring& address)
+{
+    std::wstring text = address;
+
+    text.erase(std::remove(text.begin(), text.end(), L'"'), text.end());
+    while (!text.empty() && (text.back() == L' ' || text.back() == L'\r' || text.back() == L'\n' || (text.size() > 3 && (text.back() == L'\\' || text.back() == L'/'))))
+    {
+        text.pop_back();
+    }
+    text.erase(0, std::min(text.find_first_not_of(L' '), text.size()));
+
+    // "git clone 주소" 를 통째로 복사해 오는 일이 흔하다
+    const std::wstring command = L"git clone ";
+    if (text.compare(0, command.size(), command) == 0)
+    {
+        text.erase(0, command.size());
+    }
+    if (text.compare(0, 2, L"\\\\") == 0 || (text.size() > 2 && text[1] == L':'))
+    {
+        std::replace(text.begin(), text.end(), L'\\', L'/');
+    }
+    return text;
+}
+
+std::wstring GetShortAddress(const std::wstring& address)
+{
+    std::wstring text = address;
+    size_t scheme = text.find(L"://");
+
+    if (scheme != std::wstring::npos)
+    {
+        text = text.substr(scheme + 3);
+        size_t at = text.find(L'@');
+        if (at != std::wstring::npos && at < text.find(L'/'))
+        {
+            text = text.substr(at + 1);
+        }
+    }
+    if (text.size() > 4 && text.compare(text.size() - 4, 4, L".git") == 0)
+    {
+        text.resize(text.size() - 4);
+    }
+    return text;
+}
+
+bool IsServerAddress(const std::wstring& address)
+{
+    size_t scheme = address.find(L"://");
+    size_t colon = address.find(L':');
+
+    if (scheme != std::wstring::npos)
+    {
+        return address.compare(0, 4, L"file") != 0;
+    }
+
+    // git@서버:이름 모양. 콜론 앞이 한 글자면 드라이브 문자다.
+    return colon != std::wstring::npos && colon > 1 && address.find(L'/') != 0 && address.compare(0, 2, L"\\\\") != 0 && address.find(L'/') > colon;
 }
 
 std::wstring GetUntrustedFolder(const ProcessResult& result)
@@ -453,15 +607,25 @@ ProcessResult CreateSharedRepository(const std::wstring& root, const std::wstrin
     return RunGit(root, { L"fetch", L"--prune", L"origin" });
 }
 
-ProcessResult CloneTo(const std::wstring& address, const std::wstring& folder)
+ProcessResult CloneTo(const std::wstring& address, const std::wstring& folder, CProcessControl* control)
 {
-    std::wstring from = address;
+    std::wstring from = CleanAddress(address);
 
-    if (from.compare(0, 2, L"\\\\") == 0 || (from.size() > 2 && from[1] == L':'))
+    // 빈 폴더를 먼저 만들어 둔다. 이미 있으면 실패하므로, 실패했을 때 지우는 것은 반드시 여기서 만든 폴더다.
+    if (!CreateDirectoryW(folder.c_str(), nullptr))
     {
-        from = ToGitPath(from);
+        ProcessResult failed;
+        failed.exitCode = 1;
+        failed.error = WideToUtf8(L"폴더를 만들지 못했습니다.\n" + folder);
+        return failed;
     }
-    return RunGit(std::wstring(), { L"clone", L"-c", L"core.longpaths=true", from, ToGitPath(folder) });
+
+    ProcessResult result = RunGit(std::wstring(), { L"clone", L"--progress", L"-c", L"core.longpaths=true", from, ToGitPath(folder) }, std::string(), control);
+    if (result.exitCode != 0)
+    {
+        DeleteFolder(folder);
+    }
+    return result;
 }
 
 std::wstring GetNetworkPath(const std::wstring& path)

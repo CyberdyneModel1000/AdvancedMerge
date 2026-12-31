@@ -56,7 +56,64 @@ static std::wstring Quote(const std::wstring& text)
     return quoted;
 }
 
-static void ReadAll(HANDLE pipe, std::string* text)
+CProcessControl::CProcessControl()
+{
+    m_job = CreateJobObjectW(nullptr, nullptr);
+}
+
+CProcessControl::~CProcessControl()
+{
+    CloseHandle(m_job);
+}
+
+void CProcessControl::Cancel()
+{
+    std::lock_guard<std::mutex> guard(m_lock);
+
+    m_canceled = true;
+
+    // 로그인하려고 띄운 웹 브라우저도 이 묶음에 들어 있을 수 있다. 통째로 끝내지 않고 git 과 ssh 만 골라 끝낸다.
+    std::vector<char> buffer(sizeof(JOBOBJECT_BASIC_PROCESS_ID_LIST) + sizeof(ULONG_PTR) * 256);
+    JOBOBJECT_BASIC_PROCESS_ID_LIST* list = reinterpret_cast<JOBOBJECT_BASIC_PROCESS_ID_LIST*>(&buffer[0]);
+    if (!QueryInformationJobObject(m_job, JobObjectBasicProcessIdList, list, static_cast<DWORD>(buffer.size()), nullptr))
+    {
+        return;
+    }
+    for (DWORD i = 0; i < list->NumberOfProcessIdsInList; ++i)
+    {
+        HANDLE process = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, static_cast<DWORD>(list->ProcessIdList[i]));
+        wchar_t path[MAX_PATH] = {};
+        DWORD length = MAX_PATH;
+
+        if (process == nullptr)
+        {
+            continue;
+        }
+        QueryFullProcessImageNameW(process, 0, path, &length);
+        CharLowerW(path);
+        if (wcsstr(path, L"\\git") != nullptr || wcsstr(path, L"\\ssh.exe") != nullptr)
+        {
+            TerminateProcess(process, 1);
+        }
+        CloseHandle(process);
+    }
+}
+
+bool CProcessControl::IsCanceled() const
+{
+    std::lock_guard<std::mutex> guard(m_lock);
+
+    return m_canceled;
+}
+
+std::string CProcessControl::GetStatus() const
+{
+    std::lock_guard<std::mutex> guard(m_lock);
+
+    return m_status;
+}
+
+void ReadAll(HANDLE pipe, std::string* text, CProcessControl* control)
 {
     char buffer[16384];
     DWORD read = 0;
@@ -64,11 +121,23 @@ static void ReadAll(HANDLE pipe, std::string* text)
     while (ReadFile(pipe, buffer, sizeof(buffer), &read, nullptr) && read > 0)
     {
         text->append(buffer, read);
+        if (control != nullptr)
+        {
+            // 진행 상황은 줄을 바꾸지 않고 \r 로 덮어쓴다. 마지막 조각만 남긴다.
+            size_t end = text->find_last_not_of("\r\n");
+            size_t begin = std::string::npos;
+            if (end != std::string::npos)
+            {
+                begin = text->find_last_of("\r\n", end);
+                std::lock_guard<std::mutex> guard(control->m_lock);
+                control->m_status = text->substr(begin + 1, end - begin);
+            }
+        }
     }
     CloseHandle(pipe);
 }
 
-ProcessResult RunProcess(const std::wstring& program, const std::vector<std::wstring>& arguments, const std::wstring& folder, const std::string& input)
+ProcessResult RunProcess(const std::wstring& program, const std::vector<std::wstring>& arguments, const std::wstring& folder, const std::string& input, CProcessControl* control)
 {
     ProcessResult result;
     SECURITY_ATTRIBUTES security = { sizeof(security), nullptr, TRUE };
@@ -112,7 +181,24 @@ ProcessResult RunProcess(const std::wstring& program, const std::vector<std::wst
         directory = folder.c_str();
     }
 
-    BOOL started = CreateProcessW(nullptr, &command[0], nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, directory, &startup, &process);
+    // 멈춘 채로 만들어 작업 묶음에 넣은 뒤 풀어 준다. 그래야 git 이 띄우는 다른 프로그램까지 함께 끝낼 수 있다.
+    DWORD flags = CREATE_NO_WINDOW;
+    if (control != nullptr)
+    {
+        flags |= CREATE_SUSPENDED;
+    }
+
+    BOOL started = CreateProcessW(nullptr, &command[0], nullptr, nullptr, TRUE, flags, nullptr, directory, &startup, &process);
+    if (started && control != nullptr)
+    {
+        std::lock_guard<std::mutex> cancel(control->m_lock);
+        AssignProcessToJobObject(control->m_job, process.hProcess);
+        if (control->m_canceled)
+        {
+            TerminateProcess(process.hProcess, 1);
+        }
+        ResumeThread(process.hThread);
+    }
     CloseHandle(inRead);
     CloseHandle(outWrite);
     CloseHandle(errorWrite);
@@ -126,14 +212,14 @@ ProcessResult RunProcess(const std::wstring& program, const std::vector<std::wst
     }
 
     // 두 출력을 한 스레드에서 차례로 읽으면 다른 쪽이 가득 찼을 때 서로 기다리며 멈춘다
-    std::thread reader(ReadAll, errorRead, &result.error);
+    std::thread reader(ReadAll, errorRead, &result.error, control);
     DWORD written = 0;
     if (!input.empty())
     {
         WriteFile(inWrite, input.data(), static_cast<DWORD>(input.size()), &written, nullptr);
     }
     CloseHandle(inWrite);
-    ReadAll(outRead, &result.output);
+    ReadAll(outRead, &result.output, nullptr);
     reader.join();
 
     DWORD code = 0;

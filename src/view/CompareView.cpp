@@ -2348,31 +2348,6 @@ const CCompareView::CachedLine& CCompareView::GetCachedLine(Side side, int row)
     return cache[row];
 }
 
-// n 번째 글자가 시작하는 가로 위치를 모두 구한다. 글자 여러 개가 한 덩어리로 그려지면 같은 위치를 갖는다.
-static std::vector<float> GetCharPositions(IDWriteTextLayout* layout, size_t length)
-{
-    std::vector<float> positions;
-    UINT32 count = 0;
-    float x = 0.0f;
-
-    layout->GetClusterMetrics(nullptr, 0, &count);
-    std::vector<DWRITE_CLUSTER_METRICS> clusters(count);
-    if (count > 0)
-    {
-        layout->GetClusterMetrics(&clusters[0], count, &count);
-    }
-
-    for (const DWRITE_CLUSTER_METRICS& cluster : clusters)
-    {
-        positions.insert(positions.end(), cluster.length, x);
-        x += cluster.width;
-    }
-
-    // 끝 위치까지 물어볼 수 있도록 한 칸 더 채운다
-    positions.resize(length + 1, x);
-    return positions;
-}
-
 CCompareView::CachedLine CCompareView::MakeLine(Side side, int rowIndex, float fontSize, float lineHeight)
 {
     const Theme& theme = m_settings.GetTheme();
@@ -2398,7 +2373,7 @@ CCompareView::CachedLine CCompareView::MakeLine(Side side, int rowIndex, float f
         return line;
     }
 
-    line.chars = GetCharPositions(line.layout.Get(), text.size());
+    line.chars = CCanvas::GetCharPositions(line.layout.Get(), text.size());
     if (IsCodeFile(file.GetPath()) && lineIndex < static_cast<int>(m_inComment[side].size()))
     {
         bool inComment = m_inComment[side][lineIndex];

@@ -26,6 +26,8 @@ add_library(core STATIC
     src/core/FolderCompare.cpp
     src/core/MergeEngine.cpp
     src/core/MergeLog.cpp
+    src/core/GitState.cpp
+    src/core/Patch.cpp
     src/core/Process.cpp
     src/core/GitSetup.cpp
     src/core/Report.cpp)
@@ -36,6 +38,7 @@ add_executable(AdvancedMerge WIN32
     src/view/FolderView.cpp
     src/view/Logo.cpp
     src/view/Motion.cpp
+    src/view/PatchView.cpp
     src/view/Theme.cpp
     src/view/Ui.cpp
     src/app/CrashLog.cpp
@@ -43,6 +46,7 @@ add_executable(AdvancedMerge WIN32
     src/app/DiskWatch.cpp
     src/app/FilePage.cpp
     src/app/FolderPage.cpp
+    src/app/GitAction.cpp
     src/app/GitPage.cpp
     src/app/GitShare.cpp
     src/app/MergePage.cpp

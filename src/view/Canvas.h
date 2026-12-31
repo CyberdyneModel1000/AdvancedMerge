@@ -144,6 +144,9 @@ public:
     // 한 줄짜리 글자 배치를 만든다. 코드 한 줄을 여러 색으로 그릴 때 쓴다.
     ComRef<IDWriteTextLayout> CreateLayout(const std::wstring& text, FontKind font, float size, float lineHeight);
 
+    // 배치 안에서 글자마다 시작하는 가로 위치. 끝 위치까지 있어 length 보다 하나 많다.
+    static std::vector<float> GetCharPositions(IDWriteTextLayout* layout, size_t length);
+
     // 픽셀을 직접 채워 그림을 만든다. 사각형 수천 개를 매번 그리는 대신 한 번 만들어 두고 쓴다.
     // 픽셀은 파랑, 초록, 빨강, 투명도 순서이고 색에 투명도를 미리 곱해 둔 값이다.
     ComRef<ID2D1Bitmap> CreatePicture(const std::vector<UINT32>& pixels, int width, int height);

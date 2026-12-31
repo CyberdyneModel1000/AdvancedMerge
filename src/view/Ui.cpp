@@ -788,7 +788,7 @@ void CGrid::Draw(CUi& ui, const D2D1_RECT_F& rect, int command)
         {
             canvas.FillRect(line, theme.selectBack);
         }
-        else if (ui.IsHot(line))
+        else if (ui.IsHot(line) && !row.isTitle)
         {
             canvas.FillRect(line, theme.bar);
         }
@@ -809,11 +809,27 @@ void CGrid::Draw(CUi& ui, const D2D1_RECT_F& rect, int command)
             {
                 color = theme.muted;
             }
+            if (row.isTitle)
+            {
+                color = theme.muted;
+            }
             if (row.bold)
             {
                 color = theme.accent;
             }
-            canvas.DrawText(row.cells[c], D2D1::RectF(lefts[c] + 8.0f, y, lefts[c + 1] - 4.0f, y + GRID_ROW), font, 12.0f, TEXT_LEFT, color);
+
+            // 뒤 칸이 모두 비었으면 그 자리까지 쓴다
+            size_t end = c + 1;
+            while (end < columns.size() && end < row.cells.size() && row.cells[end].empty())
+            {
+                ++end;
+            }
+            canvas.DrawText(row.cells[c], D2D1::RectF(lefts[c] + 8.0f, y, lefts[end] - 4.0f, y + GRID_ROW), font, 12.0f, TEXT_LEFT, color);
+        }
+
+        if (row.isTitle)
+        {
+            continue;
         }
 
         // 위쪽이 머리글에 가려진 줄은 보이는 부분만 누를 수 있어야 한다

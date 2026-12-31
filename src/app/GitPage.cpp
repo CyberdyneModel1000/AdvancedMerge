@@ -1,45 +1,41 @@
-// CGitPage 의 구현
+// CGitPage 의 화면 부분. Git 에 일을 시키는 부분은 GitAction.cpp 에 있다.
 
 #include "GitPage.h"
 
-#include "GitShare.h"
 #include "../core/GitSetup.h"
 
 #include <algorithm>
 #include <cmath>
-#include <sstream>
+#include <cstring>
 
-static const float BRANCH_WIDTH = 210.0f;
+static const float BRANCH_WIDTH = 220.0f;
 static const float LANE_WIDTH = 13.0f;
+static const float NOTICE_HEIGHT = 32.0f;
+static const float TOOL_HEIGHT = 30.0f;
+static const float COMMIT_BOX = 172.0f;
+static const float MESSAGE_BOX = 104.0f;
+static const float SPLIT_GRIP = 4.0f;
 
-// 한 번에 읽을 커밋 수. 이력이 아주 긴 저장소에서도 바로 뜨게 한다.
-static const wchar_t* const MAX_COMMITS = L"500";
+// 이보다 오래 걸릴 때만 읽는 중이라고 알린다. 금방 끝나는 일에 글자가 번쩍이면 어지럽다.
+static const ULONGLONG SHOW_WAIT = 300;
 
-static std::vector<std::string> Split(const std::string& text, char separator)
-{
-    std::vector<std::string> parts;
-    std::string part;
-    std::istringstream stream(text);
-
-    while (std::getline(stream, part, separator))
-    {
-        parts.push_back(part);
-    }
-    return parts;
-}
-
-CGitPage::CGitPage(IHost& host) : CPage(host)
+CGitPage::CGitPage(IHost& host) : CPage(host), m_patchView(host.GetUi(), host.GetSettings())
 {
     // 암호를 물으려고 보이지 않는 창에서 멈춰 있지 않게 한다. 로그인 창은 Git 의 자격 증명 관리자가 띄운다.
     SetEnvironmentVariableW(L"GIT_TERMINAL_PROMPT", L"0");
 
-    m_branchGrid.columns = { { L"브랜치", 0.0f, false }, { L"", 54.0f, false } };
+    m_branchGrid.columns = { { L"", 0.0f, false }, { L"", 62.0f, false } };
     m_commitGrid.columns = { { L"", 30.0f, false }, { L"설명", 0.0f, false }, { L"작성자", 120.0f, false }, { L"날짜", 130.0f, false }, { L"커밋", 80.0f, true } };
-    m_fileGrid.columns = { { L"상태", 90.0f, false }, { L"파일", 0.0f, false } };
+    m_fileGrid.columns = { { L"상태", 84.0f, false }, { L"파일", 0.0f, false } };
 }
 
 CGitPage::~CGitPage()
 {
+    StopPatch();
+    if (m_control != nullptr)
+    {
+        m_control->Cancel();
+    }
     if (m_thread.joinable())
     {
         m_thread.join();
@@ -68,296 +64,263 @@ const std::wstring& CGitPage::GetRoot() const
     return m_root;
 }
 
-GitState CGitPage::ReadState(const std::wstring& root)
+void CGitPage::StopPatch()
 {
-    GitState state;
-    ProcessResult status = RunGit(root, { L"status", L"--porcelain=v1", L"-z", L"--untracked-files=all" });
-    ProcessResult branches = RunGit(root, { L"for-each-ref", L"--format=%(HEAD)%09%(refname)%09%(upstream:track,nobracket)", L"refs/heads", L"refs/remotes" });
-
-    if (status.exitCode != 0)
+    if (m_patchControl != nullptr)
     {
-        state.error = GetGitError(status);
-        return state;
+        m_patchControl->Cancel();
     }
-
-    // -z 로 받으면 항목이 널 글자로 나뉘고, 이름이 바뀐 파일은 옛 이름이 다음 항목으로 따라온다
-    std::vector<std::string> items = Split(status.output, '\0');
-    for (size_t i = 0; i < items.size(); ++i)
+    if (m_patchThread.joinable())
     {
-        if (items[i].size() < 4)
-        {
-            continue;
-        }
-        GitFile file;
-        file.staged = static_cast<wchar_t>(items[i][0]);
-        file.changed = static_cast<wchar_t>(items[i][1]);
-        file.path = Utf8ToWide(items[i].substr(3));
-        state.files.push_back(file);
-        if (file.staged == L'R' || file.staged == L'C')
-        {
-            ++i;
-        }
-    }
-
-    for (const std::string& line : Split(branches.output, '\n'))
-    {
-        std::vector<std::string> parts = Split(line, '\t');
-        const std::string heads = "refs/heads/";
-        const std::string remotes = "refs/remotes/";
-        GitBranch branch;
-
-        if (parts.size() < 2 || parts[1].find("/HEAD") != std::string::npos)
-        {
-            continue;
-        }
-        branch.isCurrent = parts[0] == "*";
-        if (parts[1].compare(0, heads.size(), heads) == 0)
-        {
-            branch.name = Utf8ToWide(parts[1].substr(heads.size()));
-        }
-        else
-        {
-            branch.isRemote = true;
-            branch.name = Utf8ToWide(parts[1].substr(remotes.size()));
-        }
-        if (parts.size() > 2)
-        {
-            // "ahead 2, behind 1" 을 화살표로 줄여 적는다
-            std::istringstream words(parts[2]);
-            std::string word;
-            int count = 0;
-            while (words >> word >> count)
-            {
-                if (word == "ahead")
-                {
-                    branch.track += L"\x2191" + std::to_wstring(count) + L" ";
-                }
-                if (word == "behind")
-                {
-                    branch.track += L"\x2193" + std::to_wstring(count) + L" ";
-                }
-                char comma = 0;
-                words >> comma;
-            }
-        }
-        state.branches.push_back(branch);
-    }
-
-    // 칸은 0x1F, 커밋은 0x1E 로 나눈다. 커밋 설명에 들어갈 일이 없는 글자들이다.
-    ProcessResult log = RunGit(root, { L"log", L"--all", L"--topo-order", L"-n", MAX_COMMITS, L"--date=format:%Y-%m-%d %H:%M", L"--pretty=format:%H%x1f%P%x1f%an%x1f%ad%x1f%s%x1f%D%x1f%B%x1e" });
-    for (std::string line : Split(log.output, '\x1e'))
-    {
-        if (!line.empty() && line[0] == '\n')
-        {
-            line.erase(0, 1);
-        }
-        std::vector<std::string> parts = Split(line, '\x1f');
-        if (parts.size() < 5)
-        {
-            continue;
-        }
-
-        GitCommit commit;
-        commit.hash = parts[0];
-        commit.parents = Split(parts[1], ' ');
-        commit.author = Utf8ToWide(parts[2]);
-        commit.date = Utf8ToWide(parts[3]);
-        commit.subject = Utf8ToWide(parts[4]);
-        if (parts.size() > 5)
-        {
-            commit.refs = Utf8ToWide(parts[5]);
-        }
-        if (parts.size() > 6)
-        {
-            commit.message = Utf8ToWide(parts[6]);
-        }
-        state.commits.push_back(commit);
-    }
-    MakeLanes(state);
-    state.ok = true;
-    return state;
-}
-
-// 커밋마다 가지 그림의 칸을 정한다. lanes 에는 칸마다 다음에 나와야 할 커밋을 적어 둔다.
-void CGitPage::MakeLanes(GitState& state)
-{
-    std::vector<std::string> lanes;
-    GitCommit* above = nullptr;
-
-    for (GitCommit& commit : state.commits)
-    {
-        std::vector<std::string> before;
-        size_t lane = std::find(lanes.begin(), lanes.end(), commit.hash) - lanes.begin();
-
-        if (lane == lanes.size())
-        {
-            // 아무도 기다리지 않던 커밋은 가지의 끝이다. 빈칸이 있으면 거기에 놓는다.
-            lane = std::find(lanes.begin(), lanes.end(), std::string()) - lanes.begin();
-            if (lane == lanes.size())
-            {
-                lanes.push_back(std::string());
-            }
-        }
-        commit.lane = static_cast<int>(lane);
-        before = lanes;
-        before[lane] = commit.hash;
-
-        // 여러 가지가 이 커밋에서 만나면, 윗줄에서 내려오는 선을 모두 이 커밋의 칸으로 모은다
-        for (size_t i = 0; i < lanes.size(); ++i)
-        {
-            if (lanes[i] != commit.hash)
-            {
-                continue;
-            }
-            lanes[i].clear();
-            for (size_t k = 0; above != nullptr && k < above->links.size(); ++k)
-            {
-                if (above->links[k].second == static_cast<int>(i))
-                {
-                    above->links[k].second = commit.lane;
-                }
-            }
-        }
-        above = &commit;
-
-        std::vector<int> parentLanes;
-        for (size_t i = 0; i < commit.parents.size(); ++i)
-        {
-            size_t target = std::find(lanes.begin(), lanes.end(), commit.parents[i]) - lanes.begin();
-            if (target == lanes.size())
-            {
-                target = lane;
-                if (i > 0 || !lanes[lane].empty())
-                {
-                    target = std::find(lanes.begin(), lanes.end(), std::string()) - lanes.begin();
-                }
-                if (target == lanes.size())
-                {
-                    lanes.push_back(std::string());
-                }
-                lanes[target] = commit.parents[i];
-            }
-            parentLanes.push_back(static_cast<int>(target));
-        }
-
-        // 이 줄에서 다음 줄로 내려가는 선. 다른 가지는 제자리로, 이 커밋은 부모가 있는 칸으로 간다.
-        for (size_t i = 0; i < before.size(); ++i)
-        {
-            if (i != lane && !before[i].empty() && before[i] != commit.hash)
-            {
-                commit.links.push_back({ static_cast<int>(i), static_cast<int>(i) });
-            }
-        }
-        for (int target : parentLanes)
-        {
-            commit.links.push_back({ static_cast<int>(lane), target });
-        }
-        while (!lanes.empty() && lanes.back().empty())
-        {
-            lanes.pop_back();
-        }
-        state.laneCount = std::max(state.laneCount, static_cast<int>(before.size()));
+        m_patchThread.join();
     }
 }
 
-void CGitPage::Run(CGitPage* self, CommandList commands)
+void CGitPage::StartPatch()
 {
-    std::wstring error;
+    const GitCommit* commit = GetShownCommit();
 
-    for (const std::vector<std::wstring>& command : commands)
+    m_patchWanted.clear();
+    if (commit != nullptr)
     {
-        ProcessResult result = RunGit(self->m_root, command);
-        if (result.exitCode != 0)
-        {
-            error = GetGitError(result);
-            break;
-        }
+        m_patchWanted = commit->hash;
     }
-
-    GitState state = ReadState(self->m_root);
+    if (m_patchBusy)
     {
+        // 앞의 것이 끝나기를 여기서 기다리면 커밋을 빠르게 넘길 때 화면이 멈칫거린다.
+        // 그만두라고만 해 두고, 끝났다는 소식이 오면 OnPatch 에서 새로 시작한다.
+        m_patchControl->Cancel();
+        m_patchAgain = true;
+        return;
+    }
+    if (m_patchThread.joinable())
+    {
+        m_patchThread.join();
+    }
+    m_patchBusy = true;
+    m_patchAgain = false;
+    m_patchStart = GetTickCount64();
+    m_patchControl = std::make_unique<CProcessControl>();
+    m_patchThread = std::thread(RunPatch, this, m_patchWanted, IsStash(), m_state.files, !m_state.head.empty(), m_patchControl.get());
+}
+
+void CGitPage::RunPatch(CGitPage* self, std::string hash, bool isStash, std::vector<GitFile> files, bool hasCommit, CProcessControl* control)
+{
+    std::vector<PatchFile> patch;
+
+    if (hash.empty())
+    {
+        patch = ReadWorkingPatch(self->m_root, files, hasCommit, control);
+    }
+    else
+    {
+        patch = ReadCommitPatch(self->m_root, hash, isStash, control);
+    }
+    {
+        // 그만둔 경우에도 알려야 다음 것을 시작할 수 있다
         std::lock_guard<std::mutex> guard(self->m_lock);
-        self->m_next = state;
-        self->m_nextError = error;
-        self->m_hasNext = true;
+        self->m_patchNext = patch;
+        self->m_hasPatch = true;
     }
     PostMessageW(self->m_host.GetWindow(), WM_PAGE_RESULT, self->id, 0);
 }
 
-void CGitPage::Execute(const CommandList& commands, const std::wstring& message)
+void CGitPage::OnPatch()
 {
-    if (m_busy)
-    {
-        m_host.SetMessage(L"앞의 작업이 끝나기를 기다리고 있습니다");
-        return;
-    }
-    if (m_thread.joinable())
-    {
-        m_thread.join();
-    }
-    m_busy = true;
-    m_doneMessage = message;
-    m_running.clear();
-    if (!commands.empty())
-    {
-        m_running = L"git " + commands[0][0];
-    }
-    m_thread = std::thread(Run, this, commands);
-    m_host.Redraw();
-}
-
-void CGitPage::OnResult()
-{
-    std::wstring error;
+    std::vector<PatchFile> patch;
 
     {
         std::lock_guard<std::mutex> guard(m_lock);
-        if (!m_hasNext)
+        if (!m_hasPatch)
         {
             return;
         }
-        m_state = m_next;
-        error = m_nextError;
-        m_hasNext = false;
+        patch.swap(m_patchNext);
+        m_hasPatch = false;
     }
-    m_busy = false;
-    FillGrids();
+    m_patchBusy = false;
+    if (m_patchAgain)
+    {
+        StartPatch();
+        return;
+    }
+
+    // 같은 것을 새로 고쳤으면 보던 자리를 지킨다
+    m_patchView.SetFiles(patch, m_hasPatchView && m_patchHash == m_patchWanted);
+    m_patchHash = m_patchWanted;
+    m_hasPatchView = true;
+    if (!m_patchHash.empty())
+    {
+        m_files.clear();
+        for (const PatchFile& item : patch)
+        {
+            GitFile file;
+            file.path = item.path;
+            file.oldPath = item.oldPath;
+            file.staged = item.state;
+            m_files.push_back(file);
+        }
+        FillFiles();
+    }
     m_host.Redraw();
-    if (!m_state.ok)
+}
+
+const GitCommit* CGitPage::GetShownCommit() const
+{
+    if (!m_stashHash.empty())
     {
-        m_host.ShowError(m_state.error);
+        for (const GitCommit& stash : m_state.stashes)
+        {
+            if (stash.hash == m_stashHash)
+            {
+                return &stash;
+            }
+        }
+        return nullptr;
     }
-    else if (!error.empty())
+    if (m_commitGrid.selected <= 0 || m_commitGrid.selected > static_cast<int>(m_state.commits.size()))
     {
-        m_host.ShowError(L"Git 이 다음과 같이 답했습니다.\n\n" + error);
+        return nullptr;
     }
-    else if (!m_doneMessage.empty())
-    {
-        m_host.SetMessage(m_doneMessage);
-    }
+    return &m_state.commits[m_commitGrid.selected - 1];
 }
 
 bool CGitPage::IsWorking() const
 {
-    return m_commitGrid.selected <= 0;
+    return GetShownCommit() == nullptr;
 }
 
-void CGitPage::FillGrids()
+bool CGitPage::IsStash() const
 {
-    int selected = std::max(0, m_commitGrid.selected);
+    return !m_stashHash.empty();
+}
 
-    m_branchGrid.rows.clear();
-    for (const GitBranch& branch : m_state.branches)
+// 그 커밋을 이력에서 골라 보이는 자리로 옮긴다. 읽어 온 이력에 없으면 그대로 둔다.
+void CGitPage::ShowCommit(const std::string& hash)
+{
+    for (size_t i = 0; i < m_state.commits.size(); ++i)
     {
-        GridRow row;
-        row.cells = { branch.name, branch.track };
-        row.bold = branch.isCurrent;
-        m_branchGrid.rows.push_back(row);
+        if (m_state.commits[i].hash != hash)
+        {
+            continue;
+        }
+        m_stashHash.clear();
+        m_commitGrid.selected = static_cast<int>(i) + 1;
+        m_commitGrid.ShowSelected();
+        ShowSelection();
+        return;
     }
+    m_host.SetMessage(L"너무 오래된 커밋이라 이력에 나오지 않습니다");
+}
+
+void CGitPage::AddSide(SideKind kind, int index, const std::wstring& name, const std::wstring& note, bool bold)
+{
+    GridRow row;
+    SideItem item;
+
+    row.cells = { name, note };
+    row.bold = bold;
+    row.isTitle = kind == SIDE_TITLE;
+    item.kind = kind;
+    item.index = index;
+    m_branchGrid.rows.push_back(row);
+    m_side.push_back(item);
+}
+
+void CGitPage::FillSide()
+{
+    const std::wstring indent = L"   ";
+    std::wstring selected;
+    const SideItem* old = GetSelectedSide();
+
+    // 새로 고쳐도 고른 것이 풀리지 않도록 종류와 이름으로 기억해 둔다
+    if (old != nullptr)
+    {
+        selected = std::to_wstring(old->kind) + m_branchGrid.rows[m_branchGrid.selected].cells[0];
+    }
+    m_branchGrid.rows.clear();
+    m_side.clear();
+
+    AddSide(SIDE_TITLE, 0, L"브랜치", std::wstring(), false);
+    for (size_t i = 0; i < m_state.branches.size(); ++i)
+    {
+        const GitBranch& branch = m_state.branches[i];
+        std::wstring track;
+        if (!branch.remote.empty())
+        {
+            continue;
+        }
+        if (branch.ahead > 0)
+        {
+            track += L"\x2191" + std::to_wstring(branch.ahead) + L" ";
+        }
+        if (branch.behind > 0)
+        {
+            track += L"\x2193" + std::to_wstring(branch.behind);
+        }
+        AddSide(SIDE_BRANCH, static_cast<int>(i), indent + branch.name, track, branch.isCurrent);
+    }
+
+    AddSide(SIDE_TITLE, 0, L"원격", std::wstring(), false);
+    for (size_t r = 0; r < m_state.remotes.size(); ++r)
+    {
+        const GitRemote& remote = m_state.remotes[r];
+        AddSide(SIDE_REMOTE, static_cast<int>(r), indent + remote.name + L"   " + GetShortAddress(remote.address), std::wstring(), false);
+        for (size_t i = 0; i < m_state.branches.size(); ++i)
+        {
+            if (m_state.branches[i].remote == remote.name)
+            {
+                AddSide(SIDE_BRANCH, static_cast<int>(i), indent + indent + m_state.branches[i].name.substr(remote.name.size() + 1), std::wstring(), false);
+            }
+        }
+    }
+    if (m_state.remotes.empty())
+    {
+        AddSide(SIDE_REMOTE_ADD, 0, indent + L"연결하기...", std::wstring(), false);
+    }
+    if (!m_state.stashes.empty())
+    {
+        AddSide(SIDE_TITLE, 0, L"치워 둔 것", std::wstring(), false);
+    }
+    for (size_t i = 0; i < m_state.stashes.size(); ++i)
+    {
+        // Git 이 앞에 붙이는 "On 브랜치: " 는 떼고 적어 둔 이름만 보여 준다
+        std::wstring name = m_state.stashes[i].subject;
+        size_t colon = name.find(L": ");
+        if (name.compare(0, 3, L"On ") == 0 && colon != std::wstring::npos)
+        {
+            name = name.substr(colon + 2);
+        }
+        AddSide(SIDE_STASH, static_cast<int>(i), indent + name, std::wstring(), false);
+    }
+    if (!m_state.tags.empty())
+    {
+        AddSide(SIDE_TITLE, 0, L"태그", std::wstring(), false);
+    }
+    for (size_t i = 0; i < m_state.tags.size(); ++i)
+    {
+        AddSide(SIDE_TAG, static_cast<int>(i), indent + m_state.tags[i].name, std::wstring(), false);
+    }
+
+    m_branchGrid.selected = -1;
+    for (size_t i = 0; i < m_side.size(); ++i)
+    {
+        if (!selected.empty() && std::to_wstring(m_side[i].kind) + m_branchGrid.rows[i].cells[0] == selected)
+        {
+            m_branchGrid.selected = static_cast<int>(i);
+        }
+    }
+}
+
+// hash 는 새로 고치기 전에 보고 있던 커밋. 작업 중인 변경을 보고 있었으면 비어 있다.
+void CGitPage::FillGrids(const std::string& hash)
+{
+    FillSide();
 
     // 맨 윗줄은 아직 커밋하지 않은 변경이다
     m_commitGrid.columns[0].width = std::min(160.0f, m_state.laneCount * LANE_WIDTH + 14.0f);
     m_commitGrid.rows.clear();
+    m_commitGrid.selected = 0;
     GridRow working;
     working.cells = { L"", L"작업 중인 변경 " + std::to_wstring(m_state.files.size()) + L"개" };
     working.bold = !m_state.files.empty();
@@ -371,10 +334,49 @@ void CGitPage::FillGrids()
             subject = L"[" + commit.refs + L"]  " + subject;
         }
         row.cells = { L"", subject, commit.author, commit.date, Utf8ToWide(commit.hash.substr(0, 8)) };
+        if (commit.hash == hash)
+        {
+            m_commitGrid.selected = static_cast<int>(m_commitGrid.rows.size());
+        }
         m_commitGrid.rows.push_back(row);
     }
-    m_commitGrid.selected = std::min(selected, static_cast<int>(m_commitGrid.rows.size()) - 1);
+
+    // 치워 둔 것을 보고 있었는데 꺼냈거나 지웠으면 작업 중인 변경으로 돌아간다
+    if (IsStash())
+    {
+        if (GetShownCommit() == nullptr)
+        {
+            m_stashHash.clear();
+        }
+        else
+        {
+            m_commitGrid.selected = -1;
+        }
+    }
+    ShowSelection();
+}
+
+// 고른 커밋에 맞게 파일 목록과 코드 화면을 채운다
+void CGitPage::ShowSelection()
+{
+    const GitCommit* commit = GetShownCommit();
+
+    if (commit == nullptr)
+    {
+        // 작업 폴더의 파일은 언제든 바뀔 수 있으므로 매번 다시 읽는다
+        m_files = m_state.files;
+        FillFiles();
+        StartPatch();
+        return;
+    }
+    if (m_patchWanted == commit->hash && (m_hasPatchView || m_patchBusy))
+    {
+        // 한 번 만든 커밋은 바뀌지 않는다. 이미 보여 주고 있거나 읽는 중이면 다시 읽지 않는다.
+        return;
+    }
+    m_files.clear();
     FillFiles();
+    StartPatch();
 }
 
 static std::wstring GetStateName(wchar_t state)
@@ -396,51 +398,16 @@ static std::wstring GetStateName(wchar_t state)
     }
 }
 
-static bool IsConflict(const GitFile& file)
-{
-    return file.staged == L'U' || file.changed == L'U' || (file.staged == L'A' && file.changed == L'A') || (file.staged == L'D' && file.changed == L'D');
-}
-
 void CGitPage::FillFiles()
 {
     const Theme& theme = m_host.GetUi().GetTheme();
     std::wstring selected;
 
     // 새로 고쳐도 고른 파일이 풀리지 않도록 경로로 기억해 둔다
-    if (m_fileGrid.selected >= 0 && m_fileGrid.selected < static_cast<int>(m_files.size()))
+    if (m_fileGrid.selected >= 0 && m_fileGrid.selected < static_cast<int>(m_fileGrid.rows.size()))
     {
-        selected = m_files[m_fileGrid.selected].path;
+        selected = m_fileGrid.rows[m_fileGrid.selected].cells[1];
     }
-    m_files.clear();
-    if (m_commitGrid.selected > static_cast<int>(m_state.commits.size()))
-    {
-        m_commitGrid.selected = 0;
-    }
-    if (IsWorking())
-    {
-        m_files = m_state.files;
-    }
-    else
-    {
-        const GitCommit& commit = m_state.commits[m_commitGrid.selected - 1];
-        ProcessResult result = RunGit(m_root, { L"show", L"--name-status", L"--format=", L"-m", L"--first-parent", L"-z", Utf8ToWide(commit.hash) });
-        std::vector<std::string> items = Split(result.output, '\0');
-        for (size_t i = 0; i + 1 < items.size(); i += 2)
-        {
-            GitFile file;
-            file.staged = static_cast<wchar_t>(items[i][0]);
-            if (file.staged == L'R' || file.staged == L'C')
-            {
-                ++i;
-            }
-            if (i + 1 < items.size())
-            {
-                file.path = Utf8ToWide(items[i + 1]);
-                m_files.push_back(file);
-            }
-        }
-    }
-
     m_fileGrid.rows.clear();
     m_fileGrid.selected = -1;
     for (const GitFile& file : m_files)
@@ -448,6 +415,10 @@ void CGitPage::FillFiles()
         GridRow row;
         std::wstring state = GetStateName(file.staged);
         row.mark = theme.wordColor[DIFF_COLOR_ADDED];
+        if (file.staged == L'D')
+        {
+            row.mark = theme.wordColor[DIFF_COLOR_REMOVED];
+        }
         if (IsWorking())
         {
             // 커밋할 목록에 올렸는지가 한눈에 보여야 한다
@@ -479,6 +450,19 @@ void CGitPage::FillFiles()
     }
 }
 
+void CGitPage::ShowFilePatch(int row)
+{
+    const std::vector<PatchFile>& files = m_patchView.GetFiles();
+
+    for (size_t i = 0; i < files.size(); ++i)
+    {
+        if (files[i].path == m_files[row].path)
+        {
+            m_patchView.ShowFile(static_cast<int>(i));
+        }
+    }
+}
+
 std::wstring CGitPage::GetTitle() const
 {
     return GetFileName(m_root);
@@ -492,14 +476,97 @@ IconId CGitPage::GetIcon() const
 void CGitPage::DrawTools(float& x, float y)
 {
     CUi& ui = m_host.GetUi();
+    const GitBranch* branch = m_state.GetCurrentBranch();
+    std::wstring pull = L"받기";
+    std::wstring push = L"올리기";
 
+    // 받을 것과 올릴 것이 몇 개인지 단추에서 바로 보이게 한다
+    if (branch != nullptr && branch->behind > 0)
+    {
+        pull += L" " + std::to_wstring(branch->behind);
+    }
+    if (branch != nullptr && branch->ahead > 0)
+    {
+        push += L" " + std::to_wstring(branch->ahead);
+    }
     ui.ToolSeparator(x, y);
-    ui.ToolButton(x, y, ICON_REFRESH, L"가져오기", CMD_GIT_FETCH, L"원본 저장소의 새 이력만 읽어 온다", !m_busy);
-    ui.ToolButton(x, y, ICON_PULL, L"받기", CMD_GIT_PULL, L"원본 저장소의 변경을 내 브랜치에 합친다", !m_busy);
-    ui.ToolButton(x, y, ICON_PUSH, L"올리기", CMD_GIT_PUSH, L"내 커밋을 원본 저장소로 보낸다", !m_busy);
+    ui.ToolButton(x, y, ICON_REFRESH, L"가져오기", CMD_GIT_FETCH, L"원격 저장소의 새 이력만 읽어 온다. 내 파일은 바뀌지 않는다", IsEnabled(CMD_GIT_FETCH));
+    ui.ToolButton(x, y, ICON_PULL, pull, CMD_GIT_PULL, L"원격 저장소의 변경을 내 브랜치에 합친다", IsEnabled(CMD_GIT_PULL));
+    ui.ToolButton(x, y, ICON_PUSH, push, CMD_GIT_PUSH, L"내 커밋을 원격 저장소로 보낸다", IsEnabled(CMD_GIT_PUSH));
     ui.ToolSeparator(x, y);
-    ui.ToolButton(x, y, ICON_BRANCH, L"새 브랜치", CMD_GIT_NEW_BRANCH, L"지금 커밋에서 새 브랜치를 만들고 옮겨 간다", !m_busy);
+    ui.ToolButton(x, y, ICON_BRANCH, L"새 브랜치", CMD_GIT_NEW_BRANCH, L"지금 커밋에서 새 브랜치를 만들고 옮겨 간다", IsEnabled(CMD_GIT_NEW_BRANCH));
     ui.ToolButton(x, y, ICON_MERGE, L"병합", CMD_GIT_MERGE, L"왼쪽에서 고른 브랜치를 지금 브랜치에 합친다", IsEnabled(CMD_GIT_MERGE));
+    ui.ToolButton(x, y, ICON_SAVE, L"치워 두기", CMD_GIT_STASH, L"고친 내용을 잠시 보관하고 마지막 커밋 상태로 돌아간다. 왼쪽 목록에서 다시 꺼낸다", IsEnabled(CMD_GIT_STASH));
+}
+
+void CGitPage::Layout()
+{
+    float top = DrawNotice(m_rect.top);
+    float left = m_rect.left + BRANCH_WIDTH + 1.0f;
+    float middle = std::floor(top + (m_rect.bottom - top) * m_commitRatio);
+    float width = std::clamp((m_rect.right - left) * m_fileRatio, 280.0f, std::max(280.0f, m_rect.right - left - 280.0f));
+
+    m_branchRect = D2D1::RectF(m_rect.left, top, left - 1.0f, m_rect.bottom);
+    m_commitRect = D2D1::RectF(left, top, m_rect.right, middle);
+    m_fileRect = D2D1::RectF(left, middle + 1.0f, std::floor(left + width), m_rect.bottom);
+    m_patchRect = D2D1::RectF(m_fileRect.right + 1.0f, middle + 1.0f, m_rect.right, m_rect.bottom);
+}
+
+// 진행 중인 일이나 끝내지 못한 병합을 맨 위에 알린다. 돌려주는 값은 그 아래의 위치다.
+float CGitPage::DrawNotice(float top)
+{
+    CUi& ui = m_host.GetUi();
+    CCanvas& canvas = m_host.GetCanvas();
+    const Theme& theme = ui.GetTheme();
+    D2D1_RECT_F rect = D2D1::RectF(m_rect.left, top, m_rect.right, top + NOTICE_HEIGHT);
+    D2D1_RECT_F button = D2D1::RectF(rect.right - 112.0f, top + 4.0f, rect.right - 8.0f, rect.bottom - 4.0f);
+    std::wstring text;
+
+    if (m_busy && m_isNetwork)
+    {
+        std::string status = m_control->GetStatus();
+        text = m_running + L" 중입니다";
+        std::wstring progress = GetProgressText(status);
+        if (!progress.empty())
+        {
+            text += L"   " + progress;
+        }
+        canvas.FillRect(rect, theme.bar);
+
+        // 전체 가운데 얼마나 왔는지를 바탕의 색으로 보여 준다
+        size_t percent = progress.find(L'%');
+        if (percent != std::wstring::npos)
+        {
+            int value = _wtoi(progress.c_str() + progress.find_last_of(L' ', percent) + 1);
+            canvas.FillAlpha(D2D1::RectF(rect.left, rect.bottom - 3.0f, rect.left + (rect.right - rect.left) * std::clamp(value, 0, 100) / 100.0f, rect.bottom), 0.0f, theme.accent, 0.9f);
+        }
+        ui.TextButton(button, L"그만두기", CMD_GIT_CANCEL, 0, !m_control->IsCanceled());
+    }
+    else if (m_state.operation != OPERATION_NONE)
+    {
+        int conflicts = 0;
+        for (const GitFile& file : m_state.files)
+        {
+            if (IsConflict(file))
+            {
+                ++conflicts;
+            }
+        }
+        text = L"합치는 중입니다. 충돌을 모두 해결했으니 커밋하면 끝납니다";
+        if (conflicts > 0)
+        {
+            text = L"충돌이 난 파일이 " + std::to_wstring(conflicts) + L"개 있습니다. 파일을 두 번 눌러 합친 뒤 저장하고, 우클릭해서 해결한 것으로 표시하십시오";
+        }
+        canvas.FillRect(rect, theme.lineColor[DIFF_COLOR_MODIFIED]);
+        ui.TextButton(button, L"합치기 취소", CMD_GIT_ABORT, 0, !m_busy);
+    }
+    else
+    {
+        return top;
+    }
+    canvas.DrawText(text, D2D1::RectF(rect.left + 14.0f, rect.top, button.left - 8.0f, rect.bottom), FONT_UI, 12.5f, TEXT_LEFT, theme.text);
+    canvas.DrawLine(rect.left, rect.bottom - 0.5f, rect.right, rect.bottom - 0.5f, theme.border, 1.0f);
+    return rect.bottom;
 }
 
 void CGitPage::Draw()
@@ -507,59 +574,100 @@ void CGitPage::Draw()
     CUi& ui = m_host.GetUi();
     CCanvas& canvas = m_host.GetCanvas();
     const Theme& theme = ui.GetTheme();
-    float right = m_rect.left + BRANCH_WIDTH;
-    float middle = std::floor(m_rect.top + (m_rect.bottom - m_rect.top) * 0.55f);
+    const GitCommit* commit = GetShownCommit();
+    std::string hash;
+    std::wstring empty = L"바뀐 것이 없습니다";
 
     canvas.FillRect(m_rect, theme.panel);
-    m_branchGrid.Draw(ui, D2D1::RectF(m_rect.left, m_rect.top, right, m_rect.bottom), CMD_GIT_BRANCH_ROW);
-    m_commitGrid.Draw(ui, D2D1::RectF(right + 1.0f, m_rect.top, m_rect.right, middle), CMD_GIT_COMMIT_ROW);
+    Layout();
+    m_branchGrid.Draw(ui, m_branchRect, CMD_GIT_BRANCH_ROW);
+    m_commitGrid.Draw(ui, m_commitRect, CMD_GIT_COMMIT_ROW);
     DrawGraph();
-    canvas.DrawLine(right + 0.5f, m_rect.top, right + 0.5f, m_rect.bottom, theme.border, 1.0f);
-    canvas.DrawLine(right, middle + 0.5f, m_rect.right, middle + 0.5f, theme.border, 1.0f);
 
-    float filesRight = std::floor(right + (m_rect.right - right) * 0.58f);
-
-    // 커밋할 파일을 고르는 단추 줄
-    float top = middle + 1.0f;
-    if (IsWorking())
+    if (commit != nullptr)
     {
-        float x = right + 6.0f;
-        ui.ToolButton(x, top + 2.0f, ICON_CHECK, L"모두 올림", CMD_GIT_STAGE_ALL, L"바뀐 파일을 모두 커밋할 목록에 올린다", !m_state.files.empty() && !m_busy);
-        ui.ToolButton(x, top + 2.0f, ICON_PLUS, L"올림", CMD_GIT_STAGE, L"고른 파일을 커밋할 목록에 올린다", IsEnabled(CMD_GIT_STAGE));
-        ui.ToolButton(x, top + 2.0f, ICON_NONE, L"내림", CMD_GIT_UNSTAGE, L"고른 파일을 커밋할 목록에서 뺀다", IsEnabled(CMD_GIT_UNSTAGE));
-        top += 30.0f;
-    }
-    m_fileGrid.Draw(ui, D2D1::RectF(right + 1.0f, top, filesRight, m_rect.bottom), CMD_GIT_FILE_ROW);
-    canvas.DrawLine(filesRight + 0.5f, middle, filesRight + 0.5f, m_rect.bottom, theme.border, 1.0f);
-    if (!IsWorking())
-    {
+        hash = commit->hash;
         ShowEdit(false);
-        ShowMessage(D2D1::RectF(filesRight + 12.0f, middle + 8.0f, m_rect.right - 12.0f, m_rect.bottom - 8.0f));
-        return;
+        ShowMessage(D2D1::RectF(m_fileRect.left + 10.0f, m_fileRect.top + 8.0f, m_fileRect.right - 6.0f, m_fileRect.top + MESSAGE_BOX - 4.0f));
+        m_fileGrid.Draw(ui, D2D1::RectF(m_fileRect.left, m_fileRect.top + MESSAGE_BOX, m_fileRect.right, m_fileRect.bottom), CMD_GIT_FILE_ROW);
+        canvas.DrawLine(m_fileRect.left, m_fileRect.top + MESSAGE_BOX - 0.5f, m_fileRect.right, m_fileRect.top + MESSAGE_BOX - 0.5f, theme.border, 1.0f);
     }
-    HideMessage();
+    else
+    {
+        HideMessage();
+        DrawCommitBox();
+    }
 
+    // 다른 커밋을 읽는 데 오래 걸리면 앞의 내용을 치운다. 앞의 것을 지금 고른 커밋의 것으로 오해할 수 있다.
+    if (m_patchBusy && m_patchHash != hash && GetTickCount64() - m_patchStart > SHOW_WAIT)
+    {
+        m_patchView.SetFiles(std::vector<PatchFile>(), false);
+    }
+    if (m_patchBusy || !m_hasPatchView)
+    {
+        empty = L"바뀐 내용을 읽고 있습니다";
+    }
+    else if (commit != nullptr && commit->parents.size() > 1)
+    {
+        empty = L"브랜치를 합친 커밋입니다. 따로 고친 내용은 없습니다";
+    }
+    m_patchView.Draw(m_patchRect, CMD_GIT_PATCH_OPEN, empty);
+
+    canvas.DrawLine(m_branchRect.right + 0.5f, m_branchRect.top, m_branchRect.right + 0.5f, m_rect.bottom, theme.border, 1.0f);
+    canvas.DrawLine(m_commitRect.left, m_commitRect.bottom + 0.5f, m_rect.right, m_commitRect.bottom + 0.5f, theme.border, 1.0f);
+    canvas.DrawLine(m_fileRect.right + 0.5f, m_fileRect.top, m_fileRect.right + 0.5f, m_rect.bottom, theme.border, 1.0f);
+}
+
+// 작업 중인 변경을 볼 때의 왼쪽 아래. 위에서 커밋할 파일을 고르고 아래에 설명을 적는다.
+void CGitPage::DrawCommitBox()
+{
+    CUi& ui = m_host.GetUi();
+    CCanvas& canvas = m_host.GetCanvas();
+    const Theme& theme = ui.GetTheme();
+    float x = m_fileRect.left + 6.0f;
+    float left = m_fileRect.left + 10.0f;
+    float right = m_fileRect.right - 10.0f;
+    float box = std::max(m_fileRect.top + TOOL_HEIGHT + 24.0f, m_fileRect.bottom - COMMIT_BOX);
     int stagedCount = 0;
+    bool hasConflict = false;
+
     for (const GitFile& file : m_state.files)
     {
-        if (file.staged != L' ' && file.staged != L'?')
+        if (IsConflict(file))
+        {
+            hasConflict = true;
+        }
+        else if (file.staged != L' ' && file.staged != L'?')
         {
             ++stagedCount;
         }
     }
-    ui.Label(L"커밋 설명", filesRight + 12.0f, middle + 6.0f, theme.muted, 12.0f);
+    ui.ToolButton(x, m_fileRect.top + 2.0f, ICON_CHECK, L"모두 올림", CMD_GIT_STAGE_ALL, L"바뀐 파일을 모두 커밋할 목록에 올린다", !m_state.files.empty() && !m_busy);
+    ui.ToolButton(x, m_fileRect.top + 2.0f, ICON_PLUS, L"올림", CMD_GIT_STAGE, L"고른 파일을 커밋할 목록에 올린다", IsEnabled(CMD_GIT_STAGE));
+    ui.ToolButton(x, m_fileRect.top + 2.0f, ICON_NONE, L"내림", CMD_GIT_UNSTAGE, L"고른 파일을 커밋할 목록에서 뺀다", IsEnabled(CMD_GIT_UNSTAGE));
+    m_fileGrid.Draw(ui, D2D1::RectF(m_fileRect.left, m_fileRect.top + TOOL_HEIGHT, m_fileRect.right, box), CMD_GIT_FILE_ROW);
+
+    canvas.DrawLine(m_fileRect.left, box + 0.5f, m_fileRect.right, box + 0.5f, theme.border, 1.0f);
+    ui.Label(L"커밋 설명", left, box + 5.0f, theme.muted, 12.0f);
 
     // 입력 칸은 Windows 의 창이라 위치가 바뀔 때만 옮긴다. 매번 옮기면 깜빡인다.
-    D2D1_RECT_F edit = D2D1::RectF(filesRight + 12.0f, middle + 30.0f, m_rect.right - 12.0f, m_rect.bottom - 44.0f);
+    D2D1_RECT_F edit = D2D1::RectF(left, box + 28.0f, right, m_fileRect.bottom - 66.0f);
+    canvas.FillRect(edit, theme.background);
     canvas.FrameRound(edit, std::min(theme.corner, 4.0f), theme.border, 1.0f);
-    ShowEdit(true);
-    if (memcmp(&edit, &m_editRect, sizeof(edit)) != 0)
+    ShowEdit(edit.bottom - edit.top > 20.0f);
+    if (memcmp(&edit, &m_editRect, sizeof(edit)) != 0 && m_edit != nullptr)
     {
         float scale = canvas.GetScale();
         m_editRect = edit;
         MoveWindow(m_edit, static_cast<int>((edit.left + 6.0f) * scale), static_cast<int>((edit.top + 5.0f) * scale), static_cast<int>((edit.right - edit.left - 12.0f) * scale), static_cast<int>(std::max(10.0f, edit.bottom - edit.top - 10.0f) * scale), TRUE);
     }
-    ui.TextButton(D2D1::RectF(m_rect.right - 132.0f, m_rect.bottom - 36.0f, m_rect.right - 12.0f, m_rect.bottom - 8.0f), L"커밋 (" + std::to_wstring(stagedCount) + L"개)", CMD_GIT_COMMIT, 0, stagedCount > 0 && !m_busy, true);
+
+    float bottom = m_fileRect.bottom;
+    ui.CheckBox(left, bottom - 60.0f, L"마지막 커밋 고치기", m_amend, CMD_GIT_AMEND, 0);
+    ui.CheckBox(left, bottom - 34.0f, L"커밋하고 바로 올리기", m_pushAfter, CMD_GIT_PUSH_AFTER, 0);
+
+    bool canCommit = stagedCount > 0 || m_amend || m_state.operation != OPERATION_NONE;
+    ui.TextButton(D2D1::RectF(right - 104.0f, bottom - 36.0f, right, bottom - 8.0f), L"커밋 (" + std::to_wstring(stagedCount) + L"개)", CMD_GIT_COMMIT, 0, canCommit && !hasConflict && !m_busy, true);
 }
 
 void CGitPage::DrawGraph()
@@ -567,10 +675,10 @@ void CGitPage::DrawGraph()
     static const UINT32 colors[] = { 0x3794FF, 0xD16969, 0x4EC9B0, 0xC586C0, 0xD7BA7D, 0x6A9955, 0xCE9178 };
 
     CCanvas& canvas = m_host.GetCanvas();
-    float left = m_rect.left + BRANCH_WIDTH + 12.0f;
+    float left = m_commitRect.left + 11.0f;
     float height = CGrid::GetRowHeight();
-    float top = m_rect.top + 24.0f;
-    float bottom = std::floor(m_rect.top + (m_rect.bottom - m_rect.top) * 0.55f);
+    float top = m_commitRect.top + 24.0f;
+    float bottom = m_commitRect.bottom;
 
     canvas.PushClip(D2D1::RectF(left - 8.0f, top, left - 8.0f + m_commitGrid.columns[0].width, bottom));
     for (size_t i = 0; i < m_state.commits.size(); ++i)
@@ -614,7 +722,7 @@ HWND CGitPage::CreateEdit(DWORD style)
 
 void CGitPage::ShowMessage(const D2D1_RECT_F& rect)
 {
-    const GitCommit& commit = m_state.commits[m_commitGrid.selected - 1];
+    const GitCommit& commit = *GetShownCommit();
 
     if (m_message == nullptr)
     {
@@ -703,6 +811,7 @@ void CGitPage::OnSettings()
     {
         InvalidateRect(m_message, nullptr, TRUE);
     }
+    m_patchView.ClearCache();
     FillFiles();
 }
 
@@ -716,9 +825,82 @@ bool CGitPage::CanClose()
     return true;
 }
 
+bool CGitPage::OnTick()
+{
+    return (m_busy && m_isNetwork) || m_patchBusy;
+}
+
+CGitPage::SplitKind CGitPage::GetSplit(float x, float y) const
+{
+    if (x > m_commitRect.left && std::abs(y - m_commitRect.bottom) < SPLIT_GRIP)
+    {
+        return SPLIT_COMMITS;
+    }
+    if (y > m_fileRect.top && std::abs(x - m_fileRect.right) < SPLIT_GRIP)
+    {
+        return SPLIT_FILES;
+    }
+    return SPLIT_NONE;
+}
+
+LPCWSTR CGitPage::GetCursorShape(float x, float y) const
+{
+    SplitKind split = m_split;
+
+    if (split == SPLIT_NONE)
+    {
+        split = GetSplit(x, y);
+    }
+    if (split == SPLIT_COMMITS)
+    {
+        return IDC_SIZENS;
+    }
+    if (split == SPLIT_FILES)
+    {
+        return IDC_SIZEWE;
+    }
+    return IDC_ARROW;
+}
+
+const CGitPage::SideItem* CGitPage::GetSelectedSide() const
+{
+    if (m_branchGrid.selected < 0 || m_branchGrid.selected >= static_cast<int>(m_side.size()))
+    {
+        return nullptr;
+    }
+    return &m_side[m_branchGrid.selected];
+}
+
+// 왼쪽에서 고르면 그것이 가리키는 커밋을 보여 준다
+void CGitPage::SelectSide(int row)
+{
+    m_branchGrid.selected = row;
+    const SideItem item = m_side[row];
+
+    if (item.kind == SIDE_BRANCH)
+    {
+        ShowCommit(m_state.branches[item.index].hash);
+    }
+    if (item.kind == SIDE_TAG)
+    {
+        ShowCommit(m_state.tags[item.index].hash);
+    }
+    if (item.kind == SIDE_STASH)
+    {
+        m_stashHash = m_state.stashes[item.index].hash;
+        m_commitGrid.selected = -1;
+        ShowSelection();
+    }
+}
+
 bool CGitPage::OnMouseDown(float x, float y, int clicks, bool)
 {
-    if (m_branchGrid.OnMouseDown(x, y) || m_commitGrid.OnMouseDown(x, y) || m_fileGrid.OnMouseDown(x, y))
+    m_split = GetSplit(x, y);
+    if (m_split != SPLIT_NONE)
+    {
+        return true;
+    }
+    if (m_branchGrid.OnMouseDown(x, y) || m_commitGrid.OnMouseDown(x, y) || m_fileGrid.OnMouseDown(x, y) || m_patchView.OnMouseDown(x, y))
     {
         return true;
     }
@@ -729,14 +911,20 @@ bool CGitPage::OnMouseDown(float x, float y, int clicks, bool)
         return false;
     }
     // 줄 번호는 마지막으로 그린 화면의 것이다. 그 뒤에 새로 고쳐져 목록이 짧아졌을 수 있다.
+    int row = hit->value;
     if (hit->command == CMD_GIT_BRANCH_ROW)
     {
-        if (hit->value >= static_cast<int>(m_state.branches.size()))
+        if (row >= static_cast<int>(m_side.size()))
         {
             return true;
         }
-        m_branchGrid.selected = hit->value;
-        if (clicks == 2)
+        SelectSide(row);
+        if (m_side[row].kind == SIDE_REMOTE_ADD)
+        {
+            m_branchGrid.selected = -1;
+            OnCommand(CMD_GIT_REMOTE_ADD, 0);
+        }
+        else if (clicks == 2 && m_side[row].kind == SIDE_BRANCH)
         {
             OnCommand(CMD_GIT_SWITCH, 0);
         }
@@ -744,42 +932,57 @@ bool CGitPage::OnMouseDown(float x, float y, int clicks, bool)
     }
     if (hit->command == CMD_GIT_COMMIT_ROW)
     {
-        if (m_commitGrid.selected != hit->value && hit->value <= static_cast<int>(m_state.commits.size()))
+        if (row <= static_cast<int>(m_state.commits.size()) && (m_commitGrid.selected != row || IsStash()))
         {
-            m_commitGrid.selected = hit->value;
-            FillFiles();
+            m_stashHash.clear();
+            m_commitGrid.selected = row;
+            ShowSelection();
         }
         return true;
     }
     if (hit->command == CMD_GIT_FILE_ROW)
     {
-        if (hit->value >= static_cast<int>(m_files.size()))
+        if (row >= static_cast<int>(m_files.size()))
         {
             return true;
         }
-        m_fileGrid.selected = hit->value;
+        m_fileGrid.selected = row;
         if (clicks == 2)
         {
-            OpenFile(hit->value);
+            OpenFile(row);
+            return true;
         }
+        ShowFilePatch(row);
         return true;
     }
     return false;
 }
 
-bool CGitPage::OnMouseMove(float, float y, bool pressed)
+bool CGitPage::OnMouseMove(float x, float y, bool pressed)
 {
-    return m_branchGrid.OnMouseMove(y, pressed) || m_commitGrid.OnMouseMove(y, pressed) || m_fileGrid.OnMouseMove(y, pressed);
+    if (pressed && m_split == SPLIT_COMMITS)
+    {
+        m_commitRatio = std::clamp((y - m_commitRect.top) / std::max(1.0f, m_rect.bottom - m_commitRect.top), 0.12f, 0.75f);
+        return true;
+    }
+    if (pressed && m_split == SPLIT_FILES)
+    {
+        m_fileRatio = std::clamp((x - m_fileRect.left) / std::max(1.0f, m_rect.right - m_fileRect.left), 0.1f, 0.8f);
+        return true;
+    }
+    return m_branchGrid.OnMouseMove(y, pressed) || m_commitGrid.OnMouseMove(y, pressed) || m_fileGrid.OnMouseMove(y, pressed) || m_patchView.OnMouseMove(y, pressed);
 }
 
 void CGitPage::OnMouseUp()
 {
+    m_split = SPLIT_NONE;
     m_branchGrid.OnMouseUp();
     m_commitGrid.OnMouseUp();
     m_fileGrid.OnMouseUp();
+    m_patchView.OnMouseUp();
 }
 
-void CGitPage::OnWheel(float notches, bool)
+void CGitPage::OnWheel(float notches, bool sideways)
 {
     POINT point = {};
     float scale = m_host.GetCanvas().GetScale();
@@ -793,363 +996,205 @@ void CGitPage::OnWheel(float notches, bool)
             grid->Scroll(-notches * 3.0f);
         }
     }
+    if (!m_patchView.Contains(point.x / scale, point.y / scale))
+    {
+        return;
+    }
+    if (sideways)
+    {
+        m_patchView.ScrollSide(-notches * 60.0f);
+        return;
+    }
+    m_patchView.ScrollBy(-notches * 3.0f);
+
+    // 코드를 내려 보는 동안 어느 파일을 보고 있는지 목록에서도 따라간다.
+    // 작업 중인 변경에서는 고른 파일이 올리기와 버리기의 대상이므로 건드리지 않는다.
+    int top = m_patchView.GetTopFile();
+    if (!IsWorking() && top >= 0 && top < static_cast<int>(m_fileGrid.rows.size()))
+    {
+        m_fileGrid.selected = top;
+        m_fileGrid.ShowSelected();
+    }
 }
 
 bool CGitPage::OnKey(WPARAM key, bool, bool)
 {
     int move = 0;
 
-    if (key == VK_UP)
+    switch (key)
     {
+    case VK_UP:
         move = -1;
-    }
-    if (key == VK_DOWN)
-    {
+        break;
+    case VK_DOWN:
         move = 1;
-    }
-    if (move == 0)
-    {
+        break;
+    case VK_PRIOR:
+        m_patchView.ScrollBy(-20.0f);
+        return true;
+    case VK_NEXT:
+    case VK_SPACE:
+        m_patchView.ScrollBy(20.0f);
+        return true;
+    default:
         return false;
     }
-    m_commitGrid.selected = std::clamp(m_commitGrid.selected + move, 0, std::max(0, static_cast<int>(m_commitGrid.rows.size()) - 1));
-    m_commitGrid.ShowSelected();
-    FillFiles();
+
+    int row = std::clamp(m_commitGrid.selected + move, 0, std::max(0, static_cast<int>(m_commitGrid.rows.size()) - 1));
+    if (row != m_commitGrid.selected)
+    {
+        m_stashHash.clear();
+        m_commitGrid.selected = row;
+        m_commitGrid.ShowSelected();
+        ShowSelection();
+    }
     return true;
+}
+
+static void AddItem(HMENU menu, int command, const wchar_t* text)
+{
+    if (text == nullptr)
+    {
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        return;
+    }
+    AppendMenuW(menu, MF_STRING, command, text);
 }
 
 void CGitPage::OnContextMenu(float x, float y)
 {
     HMENU menu = CreatePopupMenu();
+    bool hasFile = false;
 
     OnMouseDown(x, y, 1, false);
+    OnMouseUp();
     m_host.Redraw();
-    if (m_branchGrid.Contains(x, y) && GetSelectedBranch() != nullptr)
+    hasFile = m_fileGrid.selected >= 0 && m_fileGrid.selected < static_cast<int>(m_files.size());
+
+    const SideItem* side = GetSelectedSide();
+    if (m_branchGrid.Contains(x, y) && side != nullptr)
     {
-        AppendMenuW(menu, MF_STRING, CMD_GIT_SWITCH, L"이 브랜치로 옮겨 가기");
-        AppendMenuW(menu, MF_STRING, CMD_GIT_MERGE, L"지금 브랜치에 합치기");
+        switch (side->kind)
+        {
+        case SIDE_BRANCH:
+            AddItem(menu, CMD_GIT_SWITCH, L"이 브랜치로 옮겨 가기");
+            AddItem(menu, CMD_GIT_MERGE, L"지금 브랜치에 합치기...");
+            AddItem(menu, 0, nullptr);
+            if (m_state.branches[side->index].remote.empty())
+            {
+                AddItem(menu, CMD_GIT_BRANCH_RENAME, L"이름 바꾸기...");
+                AddItem(menu, CMD_GIT_BRANCH_DELETE, L"브랜치 지우기...");
+            }
+            else
+            {
+                AddItem(menu, CMD_GIT_BRANCH_DELETE, L"원격에서 브랜치 지우기...");
+            }
+            break;
+        case SIDE_REMOTE:
+            AddItem(menu, CMD_GIT_REMOTE_COPY, L"주소 복사");
+            AddItem(menu, CMD_GIT_REMOTE_EDIT, L"주소 바꾸기...");
+            AddItem(menu, CMD_GIT_REMOTE_LOGOUT, L"다른 계정으로 로그인...");
+            AddItem(menu, 0, nullptr);
+            AddItem(menu, CMD_GIT_REMOTE_ADD, L"원격 저장소 더 연결하기...");
+            AddItem(menu, CMD_GIT_REMOTE_REMOVE, L"연결 끊기...");
+            break;
+        case SIDE_STASH:
+            AddItem(menu, CMD_GIT_STASH_POP, L"꺼내기");
+            AddItem(menu, CMD_GIT_STASH_APPLY, L"꺼내되 보관도 해 두기");
+            AddItem(menu, 0, nullptr);
+            AddItem(menu, CMD_GIT_STASH_DROP, L"지우기...");
+            break;
+        case SIDE_TAG:
+            AddItem(menu, CMD_GIT_TAG_PUSH, L"태그 올리기");
+            AddItem(menu, CMD_GIT_COMMIT_BRANCH, L"여기서 새 브랜치 만들기...");
+            AddItem(menu, 0, nullptr);
+            AddItem(menu, CMD_GIT_TAG_DELETE, L"태그 지우기...");
+            break;
+        default:
+            break;
+        }
     }
-    else if (m_fileGrid.Contains(x, y) && m_fileGrid.selected >= 0 && m_fileGrid.selected < static_cast<int>(m_files.size()))
+    else if (m_commitGrid.Contains(x, y) && !IsWorking())
     {
-        AppendMenuW(menu, MF_STRING, CMD_FOLDER_OPEN, L"비교하기");
+        AddItem(menu, CMD_GIT_COMMIT_BRANCH, L"여기서 새 브랜치 만들기...");
+        AddItem(menu, CMD_GIT_COMMIT_TAG, L"태그 붙이기...");
+        AddItem(menu, 0, nullptr);
+        AddItem(menu, CMD_GIT_COMMIT_PICK, L"이 커밋만 지금 브랜치로 가져오기");
+        AddItem(menu, CMD_GIT_COMMIT_REVERT, L"이 커밋을 취소하는 새 커밋 만들기...");
+        AddItem(menu, 0, nullptr);
+        AddItem(menu, CMD_GIT_COMMIT_RESET, L"브랜치를 여기로 되돌리기 (고친 내용은 남김)...");
+        AddItem(menu, CMD_GIT_COMMIT_RESET_HARD, L"브랜치를 여기로 되돌리기 (모두 버림)...");
+        AddItem(menu, 0, nullptr);
+        AddItem(menu, CMD_GIT_COMMIT_COPY, L"커밋 번호 복사");
+    }
+    else if (m_fileGrid.Contains(x, y) && hasFile)
+    {
+        AddItem(menu, CMD_FOLDER_OPEN, L"나란히 보기");
         if (IsWorking())
         {
+            AddItem(menu, 0, nullptr);
             if (IsConflict(m_files[m_fileGrid.selected]))
             {
-                AppendMenuW(menu, MF_STRING, CMD_GIT_RESOLVE, L"충돌을 해결한 것으로 표시");
+                AddItem(menu, CMD_GIT_RESOLVE, L"충돌을 해결한 것으로 표시");
             }
-            AppendMenuW(menu, MF_STRING, CMD_GIT_STAGE, L"커밋할 목록에 올리기");
-            AppendMenuW(menu, MF_STRING, CMD_GIT_UNSTAGE, L"커밋할 목록에서 내리기");
-            AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-            AppendMenuW(menu, MF_STRING, CMD_GIT_DISCARD, L"고친 내용 버리기");
+            AddItem(menu, CMD_GIT_STAGE, L"커밋할 목록에 올리기");
+            AddItem(menu, CMD_GIT_UNSTAGE, L"커밋할 목록에서 내리기");
+            AddItem(menu, 0, nullptr);
+            AddItem(menu, CMD_GIT_DISCARD, L"고친 내용 버리기...");
         }
     }
     else
     {
-        AppendMenuW(menu, MF_STRING, CMD_GIT_REFRESH, L"새로 고침");
+        AddItem(menu, CMD_GIT_REFRESH, L"새로 고침");
+        if (IsWorking() && !m_state.files.empty())
+        {
+            AddItem(menu, CMD_GIT_STASH, L"고친 내용 치워 두기...");
+        }
+    }
+
+    // 할 수 없는 것은 흐리게 보여 준다
+    for (int i = 0; i < GetMenuItemCount(menu); ++i)
+    {
+        int command = static_cast<int>(GetMenuItemID(menu, i));
+        if (command > 0 && !IsEnabled(command))
+        {
+            EnableMenuItem(menu, i, MF_BYPOSITION | MF_GRAYED);
+        }
     }
     OnCommand(m_host.ShowMenu(menu), 0);
 }
 
-const GitBranch* CGitPage::GetSelectedBranch() const
-{
-    if (m_branchGrid.selected < 0 || m_branchGrid.selected >= static_cast<int>(m_state.branches.size()))
-    {
-        return nullptr;
-    }
-    return &m_state.branches[m_branchGrid.selected];
-}
-
-// 최신본이 설정에서 고른 쪽에 오도록 연다
-void CGitPage::OpenVersions(const std::wstring& name, const std::string& older, const std::string& newer)
-{
-    if (m_host.GetSettings().newLeft)
-    {
-        m_host.OpenMemoryPair(name, newer, older);
-        return;
-    }
-    m_host.OpenMemoryPair(name, older, newer);
-}
-
-void CGitPage::OpenFile(int row)
-{
-    if (row < 0 || row >= static_cast<int>(m_files.size()))
-    {
-        return;
-    }
-
-    const GitFile file = m_files[row];
-    std::wstring slashPath = file.path;
-
-    std::replace(slashPath.begin(), slashPath.end(), L'\\', L'/');
-    if (IsWorking())
-    {
-        if (IsConflict(file))
-        {
-            OpenConflict(file);
-            return;
-        }
-
-        // 한쪽은 마지막 커밋의 내용, 다른 쪽은 고칠 수 있는 실제 파일이다
-        ProcessResult old = RunGit(m_root, { L"show", L"HEAD:" + slashPath });
-        std::wstring path = m_root + L"\\" + file.path;
-        std::replace(path.begin(), path.end(), L'/', L'\\');
-
-        wchar_t temp[MAX_PATH] = {};
-        GetTempPathW(MAX_PATH, temp);
-        std::wstring before = std::wstring(temp) + L"HEAD_" + GetFileName(path);
-        HANDLE handle = CreateFileW(before.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-        DWORD written = 0;
-        if (handle != INVALID_HANDLE_VALUE)
-        {
-            WriteFile(handle, old.output.data(), static_cast<DWORD>(old.output.size()), &written, nullptr);
-            CloseHandle(handle);
-        }
-        if (file.changed == L'D' || GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES)
-        {
-            OpenVersions(file.path, old.output, std::string());
-            return;
-        }
-        if (m_host.GetSettings().newLeft)
-        {
-            std::swap(before, path);
-        }
-        m_host.OpenPair(before, path);
-        return;
-    }
-
-    const std::wstring hash = Utf8ToWide(m_state.commits[m_commitGrid.selected - 1].hash);
-    ProcessResult before = RunGit(m_root, { L"show", hash + L"^:" + slashPath });
-    ProcessResult after = RunGit(m_root, { L"show", hash + L":" + slashPath });
-    OpenVersions(file.path, before.output, after.output);
-}
-
-// 충돌한 파일의 세 판을 꺼내 병합 화면으로 연다. Git 은 1번이 원본, 2번이 내 것, 3번이 상대 것이다.
-void CGitPage::OpenConflict(const GitFile& file)
-{
-    static const wchar_t* const names[] = { L"BASE_", L"MINE_", L"THEIRS_" };
-    std::wstring paths[3];
-    wchar_t temp[MAX_PATH] = {};
-    std::wstring output = m_root + L"\\" + file.path;
-
-    std::replace(output.begin(), output.end(), L'/', L'\\');
-    GetTempPathW(MAX_PATH, temp);
-    for (int i = 0; i < 3; ++i)
-    {
-        ProcessResult result = RunGit(m_root, { L"show", L":" + std::to_wstring(i + 1) + L":" + file.path });
-        DWORD written = 0;
-
-        paths[i] = std::wstring(temp) + names[i] + GetFileName(output);
-        HANDLE handle = CreateFileW(paths[i].c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (handle != INVALID_HANDLE_VALUE)
-        {
-            WriteFile(handle, result.output.data(), static_cast<DWORD>(result.output.size()), &written, nullptr);
-            CloseHandle(handle);
-        }
-    }
-    m_host.OpenMerge(paths[1], paths[0], paths[2], output);
-    m_host.SetMessage(L"저장한 뒤 저장소 화면에서 \"충돌을 해결한 것으로 표시\" 를 누르십시오");
-}
-
-void CGitPage::Commit()
-{
-    std::wstring message(GetWindowTextLengthW(m_edit) + 1, L'\0');
-
-    GetWindowTextW(m_edit, &message[0], static_cast<int>(message.size()));
-    message.resize(wcslen(message.c_str()));
-    if (message.find_first_not_of(L" \t\r\n") == std::wstring::npos)
-    {
-        m_host.SetMessage(L"커밋 설명을 적어 주십시오");
-        SetFocus(m_edit);
-        return;
-    }
-
-    if (!AskIdentity(m_host, m_root))
-    {
-        return;
-    }
-
-    // 명령줄 인자는 줄바꿈과 따옴표 처리가 까다로워 표준 입력으로 넘긴다
-    ProcessResult result = RunGit(m_root, { L"commit", L"-F", L"-" }, WideToUtf8(message));
-    if (result.exitCode != 0)
-    {
-        m_host.ShowError(L"커밋하지 못했습니다.\n\n" + GetGitError(result));
-        return;
-    }
-    SetWindowTextW(m_edit, L"");
-    Execute(CommandList(), L"커밋했습니다. 올리기를 눌러야 다른 사람에게 보입니다");
-}
-
-bool CGitPage::IsEnabled(int command) const
-{
-    bool hasFile = IsWorking() && m_fileGrid.selected >= 0 && m_fileGrid.selected < static_cast<int>(m_files.size());
-
-    switch (command)
-    {
-    case CMD_GIT_FETCH:
-    case CMD_GIT_PULL:
-    case CMD_GIT_PUSH:
-    case CMD_GIT_NEW_BRANCH:
-    case CMD_GIT_STAGE_ALL:
-    case CMD_GIT_COMMIT:
-    case CMD_GIT_REFRESH:
-    case CMD_GIT_IGNORE:
-    case CMD_RELOAD:
-        return !m_busy;
-    case CMD_GIT_SWITCH:
-    case CMD_GIT_MERGE:
-        return !m_busy && GetSelectedBranch() != nullptr && !GetSelectedBranch()->isCurrent;
-    case CMD_GIT_STAGE:
-    case CMD_GIT_UNSTAGE:
-    case CMD_GIT_DISCARD:
-    case CMD_GIT_RESOLVE:
-        return !m_busy && hasFile;
-    case CMD_FOLDER_OPEN:
-        return m_fileGrid.selected >= 0 && m_fileGrid.selected < static_cast<int>(m_files.size());
-    default:
-        return false;
-    }
-}
-
-bool CGitPage::OnCommand(int command, int)
-{
-    if (!IsEnabled(command))
-    {
-        return false;
-    }
-
-    std::wstring path;
-    if (m_fileGrid.selected >= 0 && m_fileGrid.selected < static_cast<int>(m_files.size()))
-    {
-        path = m_files[m_fileGrid.selected].path;
-    }
-    switch (command)
-    {
-    case CMD_RELOAD:
-    case CMD_GIT_REFRESH:
-        Execute(CommandList(), std::wstring());
-        break;
-    case CMD_GIT_FETCH:
-        Execute({ { L"fetch", L"--all", L"--prune" } }, L"새 이력을 가져왔습니다");
-        break;
-    case CMD_GIT_PULL:
-        Execute({ { L"pull", L"--no-rebase", L"--no-edit" } }, L"받았습니다");
-        break;
-    case CMD_GIT_PUSH:
-        // 처음 올리는 브랜치도 같은 이름으로 연결되도록 -u 를 붙인다. 이미 연결된 브랜치에는 영향이 없다.
-        Execute({ { L"push", L"-u", L"origin", L"HEAD" } }, L"올렸습니다");
-        break;
-    case CMD_GIT_NEW_BRANCH:
-    {
-        std::wstring name;
-        if (AskText(m_host.GetWindow(), L"새 브랜치", L"브랜치 이름", name) && !name.empty())
-        {
-            Execute({ { L"switch", L"-c", name } }, name + L" 브랜치로 옮겼습니다");
-        }
-        break;
-    }
-    case CMD_GIT_SWITCH:
-    {
-        const GitBranch* branch = GetSelectedBranch();
-        std::wstring name = branch->name;
-        if (branch->isRemote)
-        {
-            // origin/기능 을 고르면 같은 이름의 내 브랜치를 만들어 옮겨 간다
-            name = name.substr(name.find(L'/') + 1);
-        }
-        Execute({ { L"switch", name } }, name + L" 브랜치로 옮겼습니다");
-        break;
-    }
-    case CMD_GIT_MERGE:
-    {
-        std::wstring name = GetSelectedBranch()->name;
-        std::wstring text = name + L" 브랜치를 지금 브랜치에 합칩니다.";
-        if (MessageBoxW(m_host.GetWindow(), text.c_str(), L"AdvancedMerge", MB_OKCANCEL | MB_ICONQUESTION) == IDOK)
-        {
-            Execute({ { L"merge", L"--no-edit", name } }, name + L" 을 합쳤습니다");
-        }
-        break;
-    }
-    case CMD_GIT_STAGE_ALL:
-        Execute({ { L"add", L"-A" } }, std::wstring());
-        break;
-    case CMD_GIT_STAGE:
-    case CMD_GIT_RESOLVE:
-        Execute({ { L"add", L"-A", L"--", path } }, std::wstring());
-        break;
-    case CMD_GIT_UNSTAGE:
-        // 첫 커밋 전에는 HEAD 가 없어 reset 이 실패하므로 목록에서만 지운다
-        if (m_state.commits.empty())
-        {
-            Execute({ { L"rm", L"--cached", L"-q", L"--", path } }, std::wstring());
-        }
-        else
-        {
-            Execute({ { L"reset", L"-q", L"HEAD", L"--", path } }, std::wstring());
-        }
-        break;
-    case CMD_GIT_DISCARD:
-    {
-        // 물어보는 동안 목록이 새로 고쳐질 수 있으므로 필요한 것을 먼저 읽어 둔다
-        bool isNew = m_files[m_fileGrid.selected].staged == L'?';
-        std::wstring text = L"고친 내용을 버리고 마지막 커밋으로 되돌립니다. 되살릴 수 없습니다.\n" + path;
-        if (MessageBoxW(m_host.GetWindow(), text.c_str(), L"AdvancedMerge", MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) != IDOK)
-        {
-            break;
-        }
-        if (isNew)
-        {
-            m_host.ShowError(L"아직 Git 이 관리하지 않는 새 파일입니다. 탐색기에서 직접 지워 주십시오.");
-            break;
-        }
-        Execute({ { L"checkout", L"HEAD", L"--", path } }, L"되돌렸습니다");
-        break;
-    }
-    case CMD_GIT_COMMIT:
-        Commit();
-        break;
-    case CMD_GIT_IGNORE:
-    {
-        // 이미 있으면 덮어쓰지 않는다
-        std::wstring file = m_root + L"\\.gitignore";
-        const std::string content = GetIgnoreText();
-        HANDLE handle = CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-        DWORD written = 0;
-        if (handle == INVALID_HANDLE_VALUE)
-        {
-            m_host.SetMessage(L".gitignore 가 이미 있습니다");
-            break;
-        }
-        WriteFile(handle, content.data(), static_cast<DWORD>(content.size()), &written, nullptr);
-        CloseHandle(handle);
-        Execute(CommandList(), L".gitignore 를 만들었습니다");
-        break;
-    }
-    case CMD_FOLDER_OPEN:
-        OpenFile(m_fileGrid.selected);
-        break;
-    }
-    m_host.Redraw();
-    return true;
-}
-
 std::wstring CGitPage::GetIssueText() const
 {
-    for (const GitBranch& branch : m_state.branches)
+    const GitBranch* branch = m_state.GetCurrentBranch();
+
+    if (branch == nullptr)
     {
-        if (branch.isCurrent)
+        if (m_state.head.empty())
         {
-            return branch.name + L"   " + branch.track;
+            return std::wstring();
         }
+        return L"브랜치 없이 커밋 " + Utf8ToWide(m_state.head.substr(0, 8)) + L" 을 보고 있습니다";
     }
-    return std::wstring();
+
+    std::wstring text = branch->name;
+    if (!branch->upstream.empty())
+    {
+        text += L" → " + branch->upstream;
+    }
+    if (branch->ahead > 0)
+    {
+        text += L"   올릴 커밋 " + std::to_wstring(branch->ahead) + L"개";
+    }
+    if (branch->behind > 0)
+    {
+        text += L"   받을 커밋 " + std::to_wstring(branch->behind) + L"개";
+    }
+    return text;
 }
 
 std::wstring CGitPage::GetPositionText() const
 {
-    if (m_busy && !m_running.empty())
-    {
-        return m_running + L" 실행 중";
-    }
     return m_root;
 }
 
