@@ -45,7 +45,7 @@
     <Link>
       <SubSystem>Windows</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalDependencies>d2d1.lib;dwrite.lib;comctl32.lib;comdlg32.lib;dwmapi.lib;imm32.lib;shell32.lib;ole32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>d2d1.lib;dwrite.lib;comctl32.lib;comdlg32.lib;dwmapi.lib;imm32.lib;mpr.lib;shell32.lib;ole32.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
@@ -68,10 +68,12 @@
     <ClCompile Include="src\core\FolderCompare.cpp" />
     <ClCompile Include="src\core\MergeEngine.cpp" />
     <ClCompile Include="src\core\Process.cpp" />
+    <ClCompile Include="src\core\GitSetup.cpp" />
     <ClCompile Include="src\core\Report.cpp" />
     <ClCompile Include="src\app\FilePage.cpp" />
     <ClCompile Include="src\app\FolderPage.cpp" />
     <ClCompile Include="src\app\GitPage.cpp" />
+    <ClCompile Include="src\app\GitShare.cpp" />
     <ClCompile Include="src\app\MergePage.cpp" />
     <ClCompile Include="src\app\Recovery.cpp" />
     <ClCompile Include="src\view\Ui.cpp" />
@@ -94,10 +96,12 @@
     <ClInclude Include="src\core\FolderCompare.h" />
     <ClInclude Include="src\core\MergeEngine.h" />
     <ClInclude Include="src\core\Process.h" />
+    <ClInclude Include="src\core\GitSetup.h" />
     <ClInclude Include="src\core\Report.h" />
     <ClInclude Include="src\app\FilePage.h" />
     <ClInclude Include="src\app\FolderPage.h" />
     <ClInclude Include="src\app\GitPage.h" />
+    <ClInclude Include="src\app\GitShare.h" />
     <ClInclude Include="src\app\MergePage.h" />
     <ClInclude Include="src\app\Recovery.h" />
     <ClInclude Include="src\view\Ui.h" />

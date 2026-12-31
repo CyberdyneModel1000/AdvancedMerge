@@ -175,6 +175,7 @@ private:
     bool ClosePage(int index);
     void OpenPath(Side side, const std::wstring& path);
     void OpenGit(const std::wstring& folder);
+    void ShowGit(const std::wstring& root);
     void OpenClipboard();
     void OpenNextFile(int direction);
     void StartFind(bool replace);

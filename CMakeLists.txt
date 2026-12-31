@@ -26,6 +26,7 @@ add_library(core STATIC
     src/core/FolderCompare.cpp
     src/core/MergeEngine.cpp
     src/core/Process.cpp
+    src/core/GitSetup.cpp
     src/core/Report.cpp)
 
 add_executable(AdvancedMerge WIN32
@@ -38,6 +39,7 @@ add_executable(AdvancedMerge WIN32
     src/app/FilePage.cpp
     src/app/FolderPage.cpp
     src/app/GitPage.cpp
+    src/app/GitShare.cpp
     src/app/MergePage.cpp
     src/app/Recovery.cpp
     src/app/Main.cpp
@@ -54,7 +56,7 @@ endif()
 if(MINGW)
     target_link_options(AdvancedMerge PRIVATE -municode)
 endif()
-target_link_libraries(AdvancedMerge PRIVATE core d2d1 dwrite comctl32 comdlg32 dwmapi imm32 shell32 ole32 uuid)
+target_link_libraries(AdvancedMerge PRIVATE core d2d1 dwrite comctl32 comdlg32 dwmapi imm32 mpr shell32 ole32 uuid)
 
 add_executable(CoreTest tests/CoreTest.cpp)
 target_link_libraries(CoreTest PRIVATE core)
@@ -75,4 +77,11 @@ add_executable(ShellTest tests/ShellTest.cpp)
 target_link_libraries(ShellTest PRIVATE shell32 ole32 uuid)
 if(MINGW)
     target_link_options(ShellTest PRIVATE -mconsole -municode)
+endif()
+
+# 저장소 만들기와 공유폴더 올리기 시험. Git for Windows 가 있어야 한다.
+add_executable(GitTest tests/GitTest.cpp)
+target_link_libraries(GitTest PRIVATE core mpr shell32 ole32 uuid)
+if(MINGW)
+    target_link_options(GitTest PRIVATE -mconsole -municode)
 endif()

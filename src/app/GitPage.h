@@ -15,6 +15,9 @@ struct GitCommit
     std::wstring author;
     std::wstring date;
     std::wstring subject;
+
+    // 제목을 포함한 메시지 전체
+    std::wstring message;
     std::wstring refs;
 
     // 가지 그림에서 이 커밋이 놓이는 칸과, 다음 줄로 이어지는 선(위 칸, 아래 칸)
@@ -57,8 +60,9 @@ public:
     CGitPage(IHost& host);
     ~CGitPage();
 
-    // 그 폴더가 들어 있는 저장소를 연다
-    bool Open(const std::wstring& folder);
+    // root 는 PrepareRepository 로 확인한 저장소의 맨 위 폴더
+    void Open(const std::wstring& root);
+    const std::wstring& GetRoot() const;
 
     std::wstring GetTitle() const override;
     IconId GetIcon() const override;
@@ -99,6 +103,9 @@ private:
     const GitBranch* GetSelectedBranch() const;
     void DrawGraph();
     void ShowEdit(bool show);
+    HWND CreateEdit(DWORD style);
+    void ShowMessage(const D2D1_RECT_F& rect);
+    void HideMessage();
 
     std::wstring m_root;
     GitState m_state;
@@ -118,14 +125,13 @@ private:
     bool m_hasNext = false;
     bool m_busy = false;
 
+    // 고른 커밋의 메시지. 긁어서 복사할 수 있도록 읽기 전용 입력 칸으로 보여 준다.
+    HWND m_message = nullptr;
+    std::string m_messageHash;
+    D2D1_RECT_F m_messageRect = {};
+
     HWND m_edit = nullptr;
     HFONT m_editFont = nullptr;
     HBRUSH m_editBrush = nullptr;
     D2D1_RECT_F m_editRect = {};
 };
-
-// 저장소가 필요 없는 일. 성공하면 만들어진 작업 폴더를 돌려준다.
-std::wstring CloneRepository(IHost& host);
-
-// 공유폴더에 작업 파일이 없는 원본 저장소를 만들고, 지금 폴더를 그곳에 올린다
-void ShareRepository(IHost& host, const std::wstring& folder);

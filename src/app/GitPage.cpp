@@ -2,7 +2,8 @@
 
 #include "GitPage.h"
 
-#include "../core/Process.h"
+#include "GitShare.h"
+#include "../core/GitSetup.h"
 
 #include <algorithm>
 #include <cmath>
@@ -13,29 +14,6 @@ static const float LANE_WIDTH = 13.0f;
 
 // 한 번에 읽을 커밋 수. 이력이 아주 긴 저장소에서도 바로 뜨게 한다.
 static const wchar_t* const MAX_COMMITS = L"500";
-
-static ProcessResult RunGit(const std::wstring& folder, const std::vector<std::wstring>& arguments, const std::string& input = std::string())
-{
-    // 한글 파일 이름을 숫자로 바꾸지 않고 그대로 받는다
-    std::vector<std::wstring> all = { L"-c", L"core.quotepath=false" };
-
-    all.insert(all.end(), arguments.begin(), arguments.end());
-    return RunProcess(L"git", all, folder, input);
-}
-
-static std::wstring GetGitError(const ProcessResult& result)
-{
-    if (result.exitCode == -1)
-    {
-        return L"git 을 실행하지 못했습니다. Git for Windows 가 설치되어 있는지 확인해 주십시오.";
-    }
-    std::wstring text = Utf8ToWide(result.error);
-    if (text.empty())
-    {
-        text = Utf8ToWide(result.output);
-    }
-    return text;
-}
 
 static std::vector<std::string> Split(const std::string& text, char separator)
 {
@@ -70,42 +48,24 @@ CGitPage::~CGitPage()
     {
         DestroyWindow(m_edit);
     }
+    if (m_message != nullptr)
+    {
+        DestroyWindow(m_message);
+    }
     DeleteObject(m_editFont);
     DeleteObject(m_editBrush);
 }
 
-bool CGitPage::Open(const std::wstring& folder)
+void CGitPage::Open(const std::wstring& root)
 {
-    ProcessResult result = RunGit(folder, { L"rev-parse", L"--show-toplevel" });
-
-    if (result.exitCode != 0 && result.error.find("safe.directory") != std::string::npos)
-    {
-        // 공유폴더처럼 주인이 다른 폴더는 Git 이 막는다. 등록은 사용자가 허락할 때만 한다.
-        std::wstring text = L"이 폴더의 소유자가 달라 Git 이 접근을 막았습니다. 믿을 수 있는 폴더로 등록할까요?\n" + folder;
-        if (MessageBoxW(m_host.GetWindow(), text.c_str(), L"AdvancedMerge", MB_YESNO | MB_ICONQUESTION) != IDYES)
-        {
-            return false;
-        }
-        std::wstring safe = folder;
-        std::replace(safe.begin(), safe.end(), L'\\', L'/');
-        RunGit(L"", { L"config", L"--global", L"--add", L"safe.directory", safe });
-        result = RunGit(folder, { L"rev-parse", L"--show-toplevel" });
-    }
-    if (result.exitCode != 0)
-    {
-        m_host.ShowError(L"저장소를 열지 못했습니다.\n" + folder + L"\n\n" + GetGitError(result));
-        return false;
-    }
-
-    m_root = Utf8ToWide(result.output);
-    while (!m_root.empty() && (m_root.back() == L'\n' || m_root.back() == L'\r'))
-    {
-        m_root.pop_back();
-    }
-    std::replace(m_root.begin(), m_root.end(), L'/', L'\\');
+    m_root = root;
     m_commitGrid.selected = 0;
     Execute(CommandList(), std::wstring());
-    return true;
+}
+
+const std::wstring& CGitPage::GetRoot() const
+{
+    return m_root;
 }
 
 GitState CGitPage::ReadState(const std::wstring& root)
@@ -184,7 +144,7 @@ GitState CGitPage::ReadState(const std::wstring& root)
     }
 
     // 칸은 0x1F, 커밋은 0x1E 로 나눈다. 커밋 설명에 들어갈 일이 없는 글자들이다.
-    ProcessResult log = RunGit(root, { L"log", L"--all", L"--topo-order", L"-n", MAX_COMMITS, L"--date=format:%Y-%m-%d %H:%M", L"--pretty=format:%H%x1f%P%x1f%an%x1f%ad%x1f%s%x1f%D%x1e" });
+    ProcessResult log = RunGit(root, { L"log", L"--all", L"--topo-order", L"-n", MAX_COMMITS, L"--date=format:%Y-%m-%d %H:%M", L"--pretty=format:%H%x1f%P%x1f%an%x1f%ad%x1f%s%x1f%D%x1f%B%x1e" });
     for (std::string line : Split(log.output, '\x1e'))
     {
         if (!line.empty() && line[0] == '\n')
@@ -206,6 +166,10 @@ GitState CGitPage::ReadState(const std::wstring& root)
         if (parts.size() > 5)
         {
             commit.refs = Utf8ToWide(parts[5]);
+        }
+        if (parts.size() > 6)
+        {
+            commit.message = Utf8ToWide(parts[6]);
         }
         state.commits.push_back(commit);
     }
@@ -539,11 +503,7 @@ void CGitPage::Draw()
     canvas.DrawLine(right + 0.5f, m_rect.top, right + 0.5f, m_rect.bottom, theme.border, 1.0f);
     canvas.DrawLine(right, middle + 0.5f, m_rect.right, middle + 0.5f, theme.border, 1.0f);
 
-    float filesRight = m_rect.right;
-    if (IsWorking())
-    {
-        filesRight = std::floor(right + (m_rect.right - right) * 0.58f);
-    }
+    float filesRight = std::floor(right + (m_rect.right - right) * 0.58f);
 
     // 커밋할 파일을 고르는 단추 줄
     float top = middle + 1.0f;
@@ -556,11 +516,14 @@ void CGitPage::Draw()
         top += 30.0f;
     }
     m_fileGrid.Draw(ui, D2D1::RectF(right + 1.0f, top, filesRight, m_rect.bottom), CMD_GIT_FILE_ROW);
+    canvas.DrawLine(filesRight + 0.5f, middle, filesRight + 0.5f, m_rect.bottom, theme.border, 1.0f);
     if (!IsWorking())
     {
         ShowEdit(false);
+        ShowMessage(D2D1::RectF(filesRight + 12.0f, middle + 8.0f, m_rect.right - 12.0f, m_rect.bottom - 8.0f));
         return;
     }
+    HideMessage();
 
     int stagedCount = 0;
     for (const GitFile& file : m_state.files)
@@ -570,7 +533,6 @@ void CGitPage::Draw()
             ++stagedCount;
         }
     }
-    canvas.DrawLine(filesRight + 0.5f, middle, filesRight + 0.5f, m_rect.bottom, theme.border, 1.0f);
     ui.Label(L"커밋 설명", filesRight + 12.0f, middle + 6.0f, theme.muted, 12.0f);
 
     // 입력 칸은 Windows 의 창이라 위치가 바뀔 때만 옮긴다. 매번 옮기면 깜빡인다.
@@ -624,6 +586,66 @@ void CGitPage::DrawGraph()
     canvas.PopClip();
 }
 
+HWND CGitPage::CreateEdit(DWORD style)
+{
+    HWND edit = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | ES_MULTILINE | ES_AUTOVSCROLL | style, 0, 0, 10, 10, m_host.GetWindow(), nullptr, nullptr, nullptr);
+
+    if (m_editFont == nullptr)
+    {
+        m_editFont = CreateFontW(-static_cast<int>(13.0f * m_host.GetCanvas().GetScale()), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"맑은 고딕");
+    }
+    SendMessageW(edit, WM_SETFONT, reinterpret_cast<WPARAM>(m_editFont), TRUE);
+    return edit;
+}
+
+void CGitPage::ShowMessage(const D2D1_RECT_F& rect)
+{
+    const GitCommit& commit = m_state.commits[m_commitGrid.selected - 1];
+
+    if (m_message == nullptr)
+    {
+        m_message = CreateEdit(ES_READONLY);
+    }
+    if (m_messageHash != commit.hash)
+    {
+        // 입력 칸은 CRLF 라야 줄을 바꾼다
+        std::wstring text;
+        for (wchar_t c : commit.message)
+        {
+            if (c == L'\r')
+            {
+                continue;
+            }
+            if (c == L'\n')
+            {
+                text.push_back(L'\r');
+            }
+            text.push_back(c);
+        }
+        text += L"\r\n" + commit.author + L"   " + commit.date + L"\r\n" + Utf8ToWide(commit.hash);
+        SetWindowTextW(m_message, text.c_str());
+        m_messageHash = commit.hash;
+    }
+    if (memcmp(&rect, &m_messageRect, sizeof(rect)) != 0)
+    {
+        float scale = m_host.GetCanvas().GetScale();
+        m_messageRect = rect;
+        MoveWindow(m_message, static_cast<int>(rect.left * scale), static_cast<int>(rect.top * scale), static_cast<int>((rect.right - rect.left) * scale), static_cast<int>(std::max(10.0f, rect.bottom - rect.top) * scale), TRUE);
+    }
+    if (!IsWindowVisible(m_message))
+    {
+        ShowWindow(m_message, SW_SHOWNA);
+    }
+}
+
+void CGitPage::HideMessage()
+{
+    if (m_message != nullptr && IsWindowVisible(m_message))
+    {
+        ShowWindow(m_message, SW_HIDE);
+    }
+}
+
 void CGitPage::ShowEdit(bool show)
 {
     if (!show)
@@ -636,9 +658,7 @@ void CGitPage::ShowEdit(bool show)
     }
     if (m_edit == nullptr)
     {
-        m_edit = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN, 0, 0, 10, 10, m_host.GetWindow(), nullptr, nullptr, nullptr);
-        m_editFont = CreateFontW(-static_cast<int>(13.0f * m_host.GetCanvas().GetScale()), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"맑은 고딕");
-        SendMessageW(m_edit, WM_SETFONT, reinterpret_cast<WPARAM>(m_editFont), TRUE);
+        m_edit = CreateEdit(ES_WANTRETURN);
     }
     if (!IsWindowVisible(m_edit))
     {
@@ -658,11 +678,17 @@ void CGitPage::OnActivate()
 void CGitPage::OnDeactivate()
 {
     ShowEdit(false);
+    HideMessage();
 }
 
 void CGitPage::OnSettings()
 {
     m_editRect = D2D1::RectF(0.0f, 0.0f, 0.0f, 0.0f);
+    m_messageRect = m_editRect;
+    if (m_message != nullptr)
+    {
+        InvalidateRect(m_message, nullptr, TRUE);
+    }
     FillFiles();
 }
 
@@ -894,6 +920,11 @@ void CGitPage::Commit()
         return;
     }
 
+    if (!AskIdentity(m_host, m_root))
+    {
+        return;
+    }
+
     // 명령줄 인자는 줄바꿈과 따옴표 처리가 까다로워 표준 입력으로 넘긴다
     ProcessResult result = RunGit(m_root, { L"commit", L"-F", L"-" }, WideToUtf8(message));
     if (result.exitCode != 0)
@@ -919,7 +950,6 @@ bool CGitPage::IsEnabled(int command) const
     case CMD_GIT_COMMIT:
     case CMD_GIT_REFRESH:
     case CMD_GIT_IGNORE:
-    case CMD_GIT_SHARE:
     case CMD_RELOAD:
         return !m_busy;
     case CMD_GIT_SWITCH:
@@ -1032,15 +1062,11 @@ bool CGitPage::OnCommand(int command, int)
     case CMD_GIT_COMMIT:
         Commit();
         break;
-    case CMD_GIT_SHARE:
-        ShareRepository(m_host, m_root);
-        Execute(CommandList(), std::wstring());
-        break;
     case CMD_GIT_IGNORE:
     {
         // 이미 있으면 덮어쓰지 않는다
         std::wstring file = m_root + L"\\.gitignore";
-        const std::string content = ".vs/\nx64/\nDebug/\nRelease/\nipch/\n*.obj\n*.pdb\n*.ilk\n*.pch\n*.idb\n*.ipdb\n*.iobj\n*.tlog\n*.sdf\n*.ncb\n*.aps\n*.suo\n*.user\n*.opensdf\n*.VC.db\n*.VC.opendb\n";
+        const std::string content = GetIgnoreText();
         HANDLE handle = CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
         DWORD written = 0;
         if (handle == INVALID_HANDLE_VALUE)
@@ -1085,71 +1111,4 @@ std::wstring CGitPage::GetPositionText() const
 bool CGitPage::IsBusy() const
 {
     return m_busy;
-}
-
-std::wstring CloneRepository(IHost& host)
-{
-    std::wstring address;
-
-    if (!AskText(host.GetWindow(), L"저장소 복제", L"원본 저장소의 위치 (공유폴더 경로 또는 주소)", address) || address.empty())
-    {
-        return std::wstring();
-    }
-
-    std::wstring parent = AskFolder(host.GetWindow(), L"작업 폴더를 만들 위치");
-    if (parent.empty())
-    {
-        return std::wstring();
-    }
-
-    std::wstring name = GetFileName(address);
-    if (name.size() > 4 && name.compare(name.size() - 4, 4, L".git") == 0)
-    {
-        name.resize(name.size() - 4);
-    }
-    SetCursor(LoadCursorW(nullptr, IDC_WAIT));
-    ProcessResult result = RunGit(parent, { L"clone", address, name });
-    if (result.exitCode != 0)
-    {
-        host.ShowError(L"복제하지 못했습니다.\n\n" + GetGitError(result));
-        return std::wstring();
-    }
-    return parent + L"\\" + name;
-}
-
-void ShareRepository(IHost& host, const std::wstring& folder)
-{
-    std::wstring parent = AskFolder(host.GetWindow(), L"원본 저장소를 둘 공유폴더");
-    if (parent.empty())
-    {
-        return;
-    }
-
-    std::wstring target = parent + L"\\" + GetFileName(folder) + L".git";
-    std::wstring text = L"공유폴더에 원본 저장소를 만들고 지금 브랜치를 올립니다.\n" + target;
-    if (GetFileAttributesW(target.c_str()) != INVALID_FILE_ATTRIBUTES)
-    {
-        host.ShowError(L"같은 이름이 이미 있습니다.\n" + target);
-        return;
-    }
-    if (MessageBoxW(host.GetWindow(), text.c_str(), L"AdvancedMerge", MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
-    {
-        return;
-    }
-
-    ProcessResult result = RunGit(folder, { L"init", L"--bare", L"-b", L"main", target });
-    if (result.exitCode == 0)
-    {
-        result = RunGit(folder, { L"remote", L"add", L"origin", target });
-    }
-    if (result.exitCode == 0)
-    {
-        result = RunGit(folder, { L"push", L"-u", L"origin", L"HEAD" });
-    }
-    if (result.exitCode != 0)
-    {
-        host.ShowError(L"원본 저장소를 만드는 중 오류가 났습니다.\n\n" + GetGitError(result));
-        return;
-    }
-    host.SetMessage(L"원본 저장소를 만들고 올렸습니다. 다른 PC에서는 저장소 복제로 받으면 됩니다");
 }

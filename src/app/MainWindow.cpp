@@ -2,6 +2,7 @@
 
 #include "MainWindow.h"
 
+#include "GitShare.h"
 #include "Recovery.h"
 #include "SettingsWindow.h"
 #include "../../res/resource.h"
@@ -372,6 +373,8 @@ LRESULT CMainWindow::OnMessage(UINT message, WPARAM wp, LPARAM lp)
         OnPaint();
         return 0;
 
+    // 읽기 전용 입력 칸은 STATIC 쪽으로 색을 묻는다
+    case WM_CTLCOLORSTATIC:
     case WM_CTLCOLOREDIT:
         SetTextColor(reinterpret_cast<HDC>(wp), ToColorRef(m_settings.GetTheme().text));
         SetBkColor(reinterpret_cast<HDC>(wp), ToColorRef(m_settings.GetTheme().background));
@@ -1023,13 +1026,32 @@ void CMainWindow::OpenMerge(const std::wstring& left, const std::wstring& base, 
 
 void CMainWindow::OpenGit(const std::wstring& folder)
 {
-    std::unique_ptr<CGitPage> page(new CGitPage(*this));
+    std::wstring root = PrepareRepository(*this, folder);
 
-    page->id = m_nextId++;
-    if (page->Open(folder))
+    if (!root.empty())
     {
-        AddPage(std::move(page));
+        ShowGit(root);
     }
+}
+
+// 확인을 마친 저장소를 탭으로 연다. 이미 열려 있으면 그 탭으로 가서 새로 읽는다.
+void CMainWindow::ShowGit(const std::wstring& root)
+{
+    for (size_t i = 0; i < m_pages.size(); ++i)
+    {
+        CGitPage* opened = dynamic_cast<CGitPage*>(m_pages[i].get());
+        if (opened != nullptr && lstrcmpiW(opened->GetRoot().c_str(), root.c_str()) == 0)
+        {
+            SelectPage(static_cast<int>(i));
+            opened->OnCommand(CMD_GIT_REFRESH, 0);
+            return;
+        }
+    }
+
+    std::unique_ptr<CGitPage> page(new CGitPage(*this));
+    page->id = m_nextId++;
+    page->Open(root);
+    AddPage(std::move(page));
 }
 
 // 클립보드의 글을 왼쪽에 놓는다. 오른쪽은 경로 칸에서 고르거나 붙여 넣으면 된다.
@@ -2439,9 +2461,9 @@ HMENU CMainWindow::BuildMenu(MenuId id) const
         AddMenuItem(menu, CMD_ZOOM_RESET, L"원래 크기\tCtrl+0");
         break;
     case MENU_GIT:
-        AddMenuItem(menu, CMD_OPEN_GIT, L"저장소 열기...");
+        AddMenuItem(menu, CMD_OPEN_GIT, L"저장소 열기 또는 만들기...");
+        AddMenuItem(menu, CMD_GIT_SHARE, L"공유폴더에 올리기...");
         AddMenuItem(menu, CMD_GIT_CLONE, L"저장소 복제...");
-        AddMenuItem(menu, CMD_GIT_SHARE, L"공유폴더에 원본 저장소 만들기...");
         AddMenuItem(menu, CMD_GIT_IGNORE, L"Visual Studio용 .gitignore 만들기");
         AddMenuItem(menu, CMD_NONE, nullptr);
         AddMenuItem(menu, CMD_GIT_FETCH, L"가져오기");
@@ -2660,6 +2682,7 @@ bool CMainWindow::IsEnabled(int command) const
     case CMD_OPEN_GIT:
     case CMD_OPEN_CLIPBOARD:
     case CMD_GIT_CLONE:
+    case CMD_GIT_SHARE:
     case CMD_EXIT:
     case CMD_LOCK:
     case CMD_SETTINGS:
@@ -2916,10 +2939,26 @@ void CMainWindow::OnCommand(int command, int value)
     }
     case CMD_GIT_CLONE:
     {
-        std::wstring folder = CloneRepository(*this);
+        std::wstring folder = CloneRepository(*this, std::wstring());
         if (!folder.empty())
         {
             OpenGit(folder);
+        }
+        return;
+    }
+    case CMD_GIT_SHARE:
+    {
+        // 저장소 탭을 보고 있으면 그 저장소를, 아니면 폴더를 물어 공유한다
+        CGitPage* git = dynamic_cast<CGitPage*>(GetPage());
+        std::wstring folder;
+        if (git != nullptr)
+        {
+            folder = git->GetRoot();
+        }
+        folder = ShareRepository(*this, folder);
+        if (!folder.empty())
+        {
+            ShowGit(folder);
         }
         return;
     }
@@ -3060,7 +3099,7 @@ void CMainWindow::OnCommand(int command, int value)
         }
         return;
     case CMD_ABOUT:
-        MessageBoxW(m_window, L"AdvancedMerge 1.0.2\n코드 비교와 병합 프로그램", APP_NAME, MB_ICONINFORMATION);
+        MessageBoxW(m_window, L"AdvancedMerge 1.1.0\n코드 비교와 병합 프로그램", APP_NAME, MB_ICONINFORMATION);
         return;
     default:
         if (GetPage() != nullptr)
