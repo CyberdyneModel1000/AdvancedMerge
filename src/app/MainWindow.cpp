@@ -3060,7 +3060,7 @@ void CMainWindow::OnCommand(int command, int value)
         }
         return;
     case CMD_ABOUT:
-        MessageBoxW(m_window, L"AdvancedMerge 1.0.1\n코드 비교와 병합 프로그램", APP_NAME, MB_ICONINFORMATION);
+        MessageBoxW(m_window, L"AdvancedMerge 1.0.2\n코드 비교와 병합 프로그램", APP_NAME, MB_ICONINFORMATION);
         return;
     default:
         if (GetPage() != nullptr)

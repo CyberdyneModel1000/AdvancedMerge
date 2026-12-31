@@ -762,7 +762,7 @@ bool CGitPage::OnKey(WPARAM key, bool, bool)
     {
         return false;
     }
-    m_commitGrid.selected = std::clamp(m_commitGrid.selected + move, 0, static_cast<int>(m_commitGrid.rows.size()) - 1);
+    m_commitGrid.selected = std::clamp(m_commitGrid.selected + move, 0, std::max(0, static_cast<int>(m_commitGrid.rows.size()) - 1));
     m_commitGrid.ShowSelected();
     FillFiles();
     return true;
@@ -779,7 +779,7 @@ void CGitPage::OnContextMenu(float x, float y)
         AppendMenuW(menu, MF_STRING, CMD_GIT_SWITCH, L"이 브랜치로 옮겨 가기");
         AppendMenuW(menu, MF_STRING, CMD_GIT_MERGE, L"지금 브랜치에 합치기");
     }
-    else if (m_fileGrid.Contains(x, y) && m_fileGrid.selected >= 0)
+    else if (m_fileGrid.Contains(x, y) && m_fileGrid.selected >= 0 && m_fileGrid.selected < static_cast<int>(m_files.size()))
     {
         AppendMenuW(menu, MF_STRING, CMD_FOLDER_OPEN, L"비교하기");
         if (IsWorking())
@@ -931,7 +931,7 @@ bool CGitPage::IsEnabled(int command) const
     case CMD_GIT_RESOLVE:
         return !m_busy && hasFile;
     case CMD_FOLDER_OPEN:
-        return m_fileGrid.selected >= 0;
+        return m_fileGrid.selected >= 0 && m_fileGrid.selected < static_cast<int>(m_files.size());
     default:
         return false;
     }

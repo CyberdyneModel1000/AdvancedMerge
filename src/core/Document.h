@@ -84,6 +84,9 @@ public:
     // begin 부터 end 앞까지를 text 로 바꾼다. 바뀐 뒤 커서가 있을 자리를 돌려준다.
     // typing 이면 이어서 친 글자를 되돌리기 한 번으로 묶는다.
     TextPos EditText(Side side, TextPos begin, TextPos end, const std::wstring& text, bool typing);
+    // 파일 안의 자리가 되도록 줄과 열을 당긴다
+    TextPos LimitPosition(Side side, TextPos position) const;
+
     std::wstring GetText(Side side, TextPos begin, TextPos end) const;
 
     // 한 줄만 고쳤을 때는 그 줄만 먼저 갱신하고 전체 비교를 미룬다. 미뤄 둔 비교가 있으면 지금 한다.

@@ -535,6 +535,19 @@ void CDocument::CopyAll(Side from, bool onlyMinor)
     Compare();
 }
 
+TextPos CDocument::LimitPosition(Side side, TextPos position) const
+{
+    const std::vector<TextLine>& lines = m_files[side].lines;
+
+    if (lines.empty())
+    {
+        return TextPos();
+    }
+    position.line = std::clamp(position.line, 0, static_cast<int>(lines.size()) - 1);
+    position.column = std::clamp(position.column, 0, static_cast<int>(lines[position.line].text.size()));
+    return position;
+}
+
 std::wstring CDocument::GetText(Side side, TextPos begin, TextPos end) const
 {
     const std::vector<TextLine>& lines = m_files[side].lines;
@@ -569,6 +582,9 @@ TextPos CDocument::EditText(Side side, TextPos begin, TextPos end, const std::ws
     const std::vector<TextLine>& lines = m_files[side].lines;
     TextLine last;
     Edit edit;
+
+    begin = LimitPosition(side, begin);
+    end = LimitPosition(side, end);
 
     // 빈 파일에는 줄이 하나도 없다. 줄바꿈 없는 빈 줄 하나가 있는 것처럼 다룬다.
     last.ending = m_files[side].GetMainEnding();

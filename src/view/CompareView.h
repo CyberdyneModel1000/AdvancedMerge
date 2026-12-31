@@ -121,6 +121,7 @@ private:
     };
 
     void BuildItems();
+    void EnsureUpdated();
     void BuildCommentStates();
     void UpdateCommentStates(int row);
     void LimitScroll();

@@ -640,6 +640,27 @@ static void TestDeferredCompare()
     Check(!document.FinishCompare(*job) && document.NeedsCompare(), "outdated result");
 }
 
+// 내용이 짧아진 뒤 예전 자리를 넘겨도 범위를 벗어나지 않아야 한다
+static void TestOutdatedPosition()
+{
+    CDocument document;
+    TextPos far;
+
+    far.line = 9;
+    far.column = 40;
+    document.OpenMemory(SIDE_LEFT, L"a", "");
+    document.OpenMemory(SIDE_RIGHT, L"b", "abc\n");
+
+    TextPos empty = document.LimitPosition(SIDE_LEFT, far);
+    TextPos last = document.LimitPosition(SIDE_RIGHT, far);
+    Check(empty.line == 0 && empty.column == 0, "limit empty");
+    Check(last.line == 0 && last.column == 3, "limit end");
+
+    document.EditText(SIDE_LEFT, far, far, L"x", true);
+    document.EditText(SIDE_RIGHT, far, far, L"d", true);
+    Check(document.GetFile(SIDE_LEFT).lines[0].text == L"x" && document.GetFile(SIDE_RIGHT).lines[0].text == L"abcd", "edit outdated");
+}
+
 int main()
 {
     TestRoundTrip();
@@ -652,6 +673,7 @@ int main()
     TestRenames();
     TestAppendCopy();
     TestDeferredCompare();
+    TestOutdatedPosition();
     TestRandomDiff();
     TestAlignment();
     TestOptions();

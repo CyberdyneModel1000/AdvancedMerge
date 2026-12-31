@@ -128,9 +128,9 @@ void CCompareView::Update()
         ClearCache();
     }
 
-    int lineCount = static_cast<int>(m_document.GetFile(m_focus).lines.size());
-    m_caret.line = std::clamp(m_caret.line, 0, std::max(0, lineCount - 1));
-    m_anchor.line = std::clamp(m_anchor.line, 0, std::max(0, lineCount - 1));
+    // 되돌리기나 복사로 내용이 짧아졌을 수 있다. 줄뿐 아니라 열도 새 내용 안으로 당겨야 한다.
+    m_caret = m_document.LimitPosition(m_focus, m_caret);
+    m_anchor = m_document.LimitPosition(m_focus, m_anchor);
     m_currentRow = std::clamp(m_currentRow, 0, std::max(0, rowCount - 1));
 
     // 고치는 동안 행이 밀려도 커서가 있는 줄을 따라간다. 빈자리를 고른 상태라면 그대로 둔다.
@@ -142,6 +142,15 @@ void CCompareView::Update()
     m_hover = CopyButton();
     BuildItems();
     LimitScroll();
+}
+
+// 확인 창이 떠 있는 동안에도 화면은 다시 그려진다. 문서가 먼저 바뀌어 있으면 줄 번호가 어긋나므로 쓰기 전에 맞춘다.
+void CCompareView::EnsureUpdated()
+{
+    if (m_revision != m_document.GetRevision())
+    {
+        Update();
+    }
 }
 
 void CCompareView::ResetPosition()
@@ -589,22 +598,12 @@ TextPos CCompareView::GetCaret() const
 
 void CCompareView::SetCaret(Side side, TextPos position, bool extend)
 {
-    const std::vector<TextLine>& lines = m_document.GetFile(side).lines;
-
     if (side != m_focus)
     {
         extend = false;
     }
     m_focus = side;
-    position.line = std::clamp(position.line, 0, std::max(0, static_cast<int>(lines.size()) - 1));
-    if (lines.empty())
-    {
-        position.column = 0;
-    }
-    else
-    {
-        position.column = std::clamp(position.column, 0, static_cast<int>(lines[position.line].text.size()));
-    }
+    position = m_document.LimitPosition(side, position);
     m_caret = position;
     if (!extend)
     {
@@ -804,6 +803,11 @@ TextPos CCompareView::GetTextAt(Side side, int row, float x)
     TextPos position;
 
     position.line = m_document.GetRows()[row].line[side];
+    if (position.line < 0)
+    {
+        // 그 쪽에 줄이 없는 자리. 빈 파일에서는 어디를 짚어도 여기로 온다.
+        return TextPos();
+    }
     for (size_t i = 0; i + 1 < line.chars.size(); ++i)
     {
         if (wanted < (line.chars[i] + line.chars[i + 1]) / 2.0f)
@@ -1060,7 +1064,7 @@ void CCompareView::SetPendingPin(Side side, int line)
 bool CCompareView::GetCaretRect(D2D1_RECT_F& rect) const
 {
     int row = m_document.GetRowOfLine(m_focus, m_caret.line);
-    if (row < 0 || m_items.empty())
+    if (row < 0 || m_items.empty() || m_revision != m_document.GetRevision())
     {
         return false;
     }
@@ -1325,6 +1329,7 @@ void CCompareView::GetShownRows(int& begin, int& end) const
 
 ViewAction CCompareView::OnMouseDown(float x, float y, int clicks, bool shift)
 {
+    EnsureUpdated();
     if (m_hover.hunk >= 0)
     {
         m_currentHunk = m_hover.hunk;
@@ -1398,6 +1403,7 @@ ViewAction CCompareView::OnMouseDown(float x, float y, int clicks, bool shift)
 
 ViewAction CCompareView::OnMouseMove(float x, float y, bool pressed)
 {
+    EnsureUpdated();
     m_mouseY = y;
 
     if (pressed && m_dragMap)
@@ -1428,7 +1434,7 @@ ViewAction CCompareView::OnMouseMove(float x, float y, bool pressed)
             ScrollBy(1.0f);
         }
 
-        float inside = std::clamp(y, m_rect.top + 1.0f, m_rect.top + GetViewHeight() - 1.0f);
+        float inside = std::clamp(y, m_rect.top + 1.0f, m_rect.top + std::max(1.0f, GetViewHeight() - 1.0f));
         int item = FindItemAt(m_focus, inside);
         if (item >= 0 && m_items[item].folded == 0 && m_document.GetRows()[m_items[item].row].line[m_focus] >= 0)
         {
@@ -1505,6 +1511,7 @@ void CCompareView::Draw()
 {
     const Theme& theme = m_settings.GetTheme();
 
+    EnsureUpdated();
     m_canvas.FillRect(m_rect, theme.background);
     m_buttons.clear();
 
@@ -1982,7 +1989,7 @@ void CCompareView::DrawMap()
     m_canvas.FillRect(D2D1::RectF(map.right - 5.0f, top, map.right - 2.0f, std::max(bottom, top + 1.0f)), theme.accent);
     if (bottom - top < MIN_BOX)
     {
-        top = std::clamp((top + bottom - MIN_BOX) / 2.0f, map.top, map.bottom - MIN_BOX);
+        top = std::clamp((top + bottom - MIN_BOX) / 2.0f, map.top, std::max(map.top, std::max(map.top, map.bottom - MIN_BOX)));
         bottom = top + MIN_BOX;
     }
     m_canvas.FrameRound(D2D1::RectF(map.left + 1.0f, top, map.right - 2.0f, bottom), 3.0f, theme.accent, 2.0f);
@@ -2082,7 +2089,7 @@ void CCompareView::DrawMapTip()
     text += L"   " + std::to_wstring(static_cast<int>(ratio * 100.0f + 0.5f)) + L"%";
 
     float width = m_canvas.MeasureText(text, FONT_UI, 12.0f) + 20.0f;
-    float top = std::clamp(m_mouseY - 14.0f, map.top + 2.0f, map.bottom - 30.0f);
+    float top = std::clamp(m_mouseY - 14.0f, map.top + 2.0f, std::max(map.top + 2.0f, map.bottom - 30.0f));
     D2D1_RECT_F rect = D2D1::RectF(map.right + 6.0f, top, map.right + 6.0f + width, top + 28.0f);
     m_canvas.FillRound(rect, theme.corner, theme.text);
     m_canvas.DrawText(text, D2D1::RectF(rect.left + 10.0f, rect.top, rect.right, rect.bottom), FONT_UI, 12.0f, TEXT_LEFT, theme.background);
