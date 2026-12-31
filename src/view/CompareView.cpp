@@ -1989,7 +1989,7 @@ void CCompareView::DrawMap()
     m_canvas.FillRect(D2D1::RectF(map.right - 5.0f, top, map.right - 2.0f, std::max(bottom, top + 1.0f)), theme.accent);
     if (bottom - top < MIN_BOX)
     {
-        top = std::clamp((top + bottom - MIN_BOX) / 2.0f, map.top, std::max(map.top, std::max(map.top, map.bottom - MIN_BOX)));
+        top = std::clamp((top + bottom - MIN_BOX) / 2.0f, map.top, std::max(map.top, map.bottom - MIN_BOX));
         bottom = top + MIN_BOX;
     }
     m_canvas.FrameRound(D2D1::RectF(map.left + 1.0f, top, map.right - 2.0f, bottom), 3.0f, theme.accent, 2.0f);

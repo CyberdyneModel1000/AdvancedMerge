@@ -644,20 +644,20 @@ static void TestDeferredCompare()
 static void TestOutdatedPosition()
 {
     CDocument document;
-    TextPos far;
+    TextPos outside;
 
-    far.line = 9;
-    far.column = 40;
+    outside.line = 9;
+    outside.column = 40;
     document.OpenMemory(SIDE_LEFT, L"a", "");
     document.OpenMemory(SIDE_RIGHT, L"b", "abc\n");
 
-    TextPos empty = document.LimitPosition(SIDE_LEFT, far);
-    TextPos last = document.LimitPosition(SIDE_RIGHT, far);
+    TextPos empty = document.LimitPosition(SIDE_LEFT, outside);
+    TextPos last = document.LimitPosition(SIDE_RIGHT, outside);
     Check(empty.line == 0 && empty.column == 0, "limit empty");
     Check(last.line == 0 && last.column == 3, "limit end");
 
-    document.EditText(SIDE_LEFT, far, far, L"x", true);
-    document.EditText(SIDE_RIGHT, far, far, L"d", true);
+    document.EditText(SIDE_LEFT, outside, outside, L"x", true);
+    document.EditText(SIDE_RIGHT, outside, outside, L"d", true);
     Check(document.GetFile(SIDE_LEFT).lines[0].text == L"x" && document.GetFile(SIDE_RIGHT).lines[0].text == L"abcd", "edit outdated");
 }
 
