@@ -39,7 +39,7 @@ public:
     virtual void OpenPair(const std::wstring& left, const std::wstring& right) = 0;
 
     // 파일이 아닌 내용끼리 비교한다. 빈 쪽은 "없던 파일" 로 본다.
-    virtual void OpenMemoryPair(const std::wstring& name, const std::string& left, const std::string& right) = 0;
+    virtual void OpenMemoryPair(const std::wstring& name, const std::string& left, const std::string& right, const std::wstring& leftName = std::wstring(), const std::wstring& rightName = std::wstring()) = 0;
     virtual void OpenMerge(const std::wstring& left, const std::wstring& base, const std::wstring& right, const std::wstring& output) = 0;
 
     // 마우스 자리에 메뉴를 띄우고 고른 번호를 돌려준다. 메뉴는 여기서 지운다.

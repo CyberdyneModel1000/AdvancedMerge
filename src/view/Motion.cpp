@@ -51,6 +51,8 @@ float GetEase(EaseKind ease, float ratio)
     }
     switch (ease)
     {
+    case EASE_LINEAR:
+        return ratio;
     case EASE_SPRING:
         return 1.0f + (BACK + 1.0f) * rest * rest * rest + BACK * rest * rest;
     case EASE_ELASTIC:

@@ -69,6 +69,15 @@ Release에서는 배열 범위를 벗어나도 티가 나지 않습니다. Visua
 cmake -B dbg -DCMAKE_TOOLCHAIN_FILE=cmake-mingw.toolchain -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS="-D_GLIBCXX_DEBUG -O1"
 ```
 
+## merge 기록
+
+- 기록의 번호를 줄(`TextLine::mark`, `cut`)에 달아 둡니다. 되돌리기 목록이 줄을 통째로 들고 있으므로 번호도 저절로 함께 되돌아갑니다. 줄 번호를 따로 관리하지 마십시오.
+- 기록이 살아 있는지는 `m_undo`에 그 변경이 남아 있는지로 정합니다. 상태를 따로 저장하지 않으므로 어긋날 수 없습니다. 되돌리기 목록을 비울 때는 먼저 `SettleMerges`를 부릅니다.
+- 소스 파일을 바꾸는 것은 `RevertMerge`뿐입니다. 넣은 내용이 글자 하나까지 그대로일 때만 합니다.
+- 다시 열었을 때는 `CMergeLog::Locate`가 내용과 앞뒤 세 줄로 자리를 찾습니다. 하나로 정할 수 없으면 찾지 않습니다.
+- 파일마다 기록(`.log`)과 첫 merge 직전의 원본(`.base`)이 하나씩 생깁니다. 설정이 꺼져 있으면 읽지도 쓰지도 않습니다.
+- 고친 뒤에는 `TestMergeLog`가 통과해야 합니다.
+
 ## 한글을 깨뜨리지 않는 방법
 
 `TextFile.cpp` 맨 위의 세 원칙을 지킵니다. 고칠 때는 `TestKoreanSafety`가 통과해야 합니다.

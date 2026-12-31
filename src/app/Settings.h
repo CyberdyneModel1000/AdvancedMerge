@@ -61,6 +61,9 @@ struct Settings
     // 왼쪽을 최신본으로 볼지. 비교 결과는 그대로 두고 추가와 삭제의 기호, 이름, 색만 서로 바꿔 보여 준다.
     bool newLeft = false;
 
+    // 무엇을 합쳤는지 기록할지. 끄면 표시도 하지 않고 파일도 만들지 않는다.
+    bool mergeLog = false;
+
     // 움직임의 정도. 처음에는 Windows 의 "애니메이션 효과" 설정을 따른다.
     MotionLevel motion = MOTION_FULL;
 
@@ -101,6 +104,9 @@ void AddRecent(Settings& settings, const std::wstring& left, const std::wstring&
 
 // 설정과 백업을 두는 폴더
 std::wstring GetDataFolder();
+
+// 합친 기록을 둘 폴더를 정한다. 꺼져 있으면 읽지도 쓰지도 않게 한다.
+void UpdateMergeFolder(const Settings& settings);
 
 void SaveSettings(const Settings& settings);
 

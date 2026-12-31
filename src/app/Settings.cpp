@@ -2,6 +2,8 @@
 
 #include "Settings.h"
 
+#include "../core/MergeLog.h"
+
 #include <shlobj.h>
 
 #include <cmath>
@@ -148,6 +150,17 @@ static void WriteColor(const std::wstring& path, const std::wstring& section, co
     WritePrivateProfileStringW(section.c_str(), key.c_str(), text, path.c_str());
 }
 
+void UpdateMergeFolder(const Settings& settings)
+{
+    std::wstring folder;
+
+    if (settings.mergeLog)
+    {
+        folder = GetDataFolder() + L"\\merges";
+    }
+    CMergeLog::SetFolder(folder);
+}
+
 void LoadSettings(Settings& settings)
 {
     std::wstring path = GetSettingsPath();
@@ -188,6 +201,7 @@ void LoadSettings(Settings& settings)
     settings.codeMap = ReadBool(path, SECTION_VIEW, L"CodeMap");
     settings.newLeft = ReadBool(path, SECTION_VIEW, L"NewLeft");
     settings.autoReload = ReadBool(path, SECTION_VIEW, L"AutoReload");
+    settings.mergeLog = ReadBool(path, SECTION_VIEW, L"MergeLog");
 
     // 원격 접속처럼 Windows 가 움직임을 꺼 둔 환경이면 처음에는 우리도 끈다
     BOOL allowed = TRUE;
@@ -273,6 +287,7 @@ void SaveSettings(const Settings& settings)
     WriteInt(path, SECTION_VIEW, L"NewLeft", static_cast<int>(settings.newLeft));
     WriteInt(path, SECTION_VIEW, L"AutoReload", static_cast<int>(settings.autoReload));
     WriteInt(path, SECTION_VIEW, L"Motion", settings.motion);
+    WriteInt(path, SECTION_VIEW, L"MergeLog", static_cast<int>(settings.mergeLog));
     WriteInt(path, SECTION_VIEW, L"ShowSide", static_cast<int>(settings.showSide));
     WriteInt(path, SECTION_VIEW, L"ShowBottom", static_cast<int>(settings.showBottom));
     WriteInt(path, SECTION_VIEW, L"SideWidth", static_cast<int>(settings.sideWidth));

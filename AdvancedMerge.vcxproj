@@ -67,6 +67,7 @@
     <ClCompile Include="src\core\Document.cpp" />
     <ClCompile Include="src\core\FolderCompare.cpp" />
     <ClCompile Include="src\core\MergeEngine.cpp" />
+    <ClCompile Include="src\core\MergeLog.cpp" />
     <ClCompile Include="src\core\Process.cpp" />
     <ClCompile Include="src\core\GitSetup.cpp" />
     <ClCompile Include="src\core\Report.cpp" />
@@ -99,6 +100,7 @@
     <ClInclude Include="src\core\Document.h" />
     <ClInclude Include="src\core\FolderCompare.h" />
     <ClInclude Include="src\core\MergeEngine.h" />
+    <ClInclude Include="src\core\MergeLog.h" />
     <ClInclude Include="src\core\Process.h" />
     <ClInclude Include="src\core\GitSetup.h" />
     <ClInclude Include="src\core\Report.h" />

@@ -66,7 +66,7 @@ public:
     void StartRest() override;
     void SetMessage(const std::wstring& text) override;
     void OpenPair(const std::wstring& left, const std::wstring& right) override;
-    void OpenMemoryPair(const std::wstring& name, const std::string& left, const std::string& right) override;
+    void OpenMemoryPair(const std::wstring& name, const std::string& left, const std::string& right, const std::wstring& leftName, const std::wstring& rightName) override;
     void OpenMerge(const std::wstring& left, const std::wstring& base, const std::wstring& right, const std::wstring& output) override;
     int ShowMenu(HMENU menu) override;
     int ShowMenuBelow(HMENU menu, const D2D1_RECT_F& rect) override;
@@ -98,6 +98,9 @@ private:
     {
         BOTTOM_DIFF,
         BOTTOM_FIND,
+
+        // 기록을 켰을 때만 보인다
+        BOTTOM_MERGE,
         BOTTOM_COUNT
     };
 
@@ -174,6 +177,8 @@ private:
     void UpdatePathBoxes();
     void FillDiffGrid();
     void FillFindGrid();
+    void FillMergeGrid();
+    void GoToMerge(int row);
     void SetZoom(int zoom);
     void ToggleRule(int command);
 
@@ -240,6 +245,8 @@ private:
     int m_bottomTab = BOTTOM_DIFF;
     CGrid m_diffGrid;
     CGrid m_findGrid;
+    CGrid m_mergeGrid;
+    std::vector<MergeItem> m_mergeItems;
     int m_gridPage = -1;
     int m_gridRevision = -1;
     FindOptions m_findOptions;

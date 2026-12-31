@@ -123,6 +123,7 @@ void CCompareView::Update()
     if (m_revision != m_document.GetRevision())
     {
         ClearSymbol();
+        m_copyAnim.Stop();
     }
 
     if (m_revision + 1 == m_document.GetRevision() && quickRow >= 0)
@@ -1279,6 +1280,31 @@ void CCompareView::SettleScroll()
     m_motion.Stop();
 }
 
+// 복사 애니메이션의 전체 시간과, 그 안에서 줄 하나가 날아가는 시간(ms). 나머지는 빛이 지나가는 시간이다.
+static const float COPY_TIME = 1050.0f;
+static const float COPY_FLY = 430.0f;
+static const float COPY_STAGGER = 130.0f;
+static const float COPY_LIGHT = 560.0f;
+
+void CCompareView::StartCopy(Side side, int begin, int end)
+{
+    if (m_settings.motion == MOTION_OFF)
+    {
+        return;
+    }
+    m_copySide = side;
+    m_copyBegin = begin;
+    m_copyEnd = end;
+
+    // 값은 진행된 시간(ms)이다. 곡선은 줄마다 따로 태운다.
+    m_copyAnim.Start(0.0f, COPY_TIME, COPY_TIME, EASE_LINEAR);
+}
+
+bool CCompareView::IsCopying(Side side, int line) const
+{
+    return side == m_copySide && line >= m_copyBegin && line < m_copyEnd && m_copyAnim.IsRunning();
+}
+
 void CCompareView::StartSwap()
 {
     if (m_settings.motion == MOTION_FULL)
@@ -1779,7 +1805,7 @@ void CCompareView::Draw()
     }
 
     // 그리는 도중에 끝나더라도 마지막 모습을 한 번 더 그리도록 먼저 확인한다
-    if (m_swapAnim.IsRunning() || m_zoomAnim.IsRunning() || m_buttonAnim.IsRunning())
+    if (m_swapAnim.IsRunning() || m_zoomAnim.IsRunning() || m_buttonAnim.IsRunning() || m_copyAnim.IsRunning())
     {
         m_canvas.RequestFrame();
     }
@@ -1821,10 +1847,161 @@ void CCompareView::DrawScene()
         DrawMovingPane(SIDE_LEFT);
         DrawMovingPane(SIDE_RIGHT);
     }
+    if (m_copyAnim.IsRunning() && !m_items.empty() && !moving)
+    {
+        DrawCopying();
+    }
     DrawMap();
     DrawSideScroll();
     DrawDetail();
     DrawMapTip();
+}
+
+// 빛 한 줄기가 왼쪽에서 오른쪽으로 지나간다. ratio 는 0 에서 1
+void CCompareView::DrawLight(const D2D1_RECT_F& rect, float ratio)
+{
+    const float SLICE = 5.0f;
+    float width = (rect.right - rect.left) * 0.42f;
+    float left = rect.left - width + (rect.right - rect.left + width) * ratio;
+    UINT32 color = m_settings.GetTheme().mergeMark;
+
+    m_canvas.PushClip(rect);
+    for (float x = 0.0f; x < width; x += SLICE)
+    {
+        // 앞쪽이 밝고 뒤로 갈수록 옅은 꼬리가 남아야 물결처럼 보인다
+        float place = x / width;
+        float light = place * place * std::sin(place * 3.14159f) * 1.7f;
+        m_canvas.FillAlpha(D2D1::RectF(left + x, rect.top, left + x + SLICE, rect.bottom), 0.0f, color, 0.42f * light);
+    }
+    m_canvas.PopClip();
+}
+
+void CCompareView::DrawCopying()
+{
+    const float WAVE = 7.0f;
+    const Theme& theme = m_settings.GetTheme();
+    const std::vector<DiffRow>& rows = m_document.GetRows();
+    Side from = SIDE_LEFT;
+    if (m_copySide == SIDE_LEFT)
+    {
+        from = SIDE_RIGHT;
+    }
+
+    D2D1_RECT_F pane = GetPaneRect(m_copySide);
+    float distance = GetPaneRect(from).left - pane.left;
+    float lineHeight = m_settings.GetLineHeight();
+    float time = m_copyAnim.Get();
+    float landed = COPY_FLY + COPY_STAGGER * 0.5f;
+    std::vector<int> items;
+
+    // 화면에 보이는 줄만 움직인다. 수천 줄을 복사해도 그리는 양은 한 화면뿐이다.
+    for (int line = m_copyBegin; line < m_copyEnd; ++line)
+    {
+        int row = m_document.GetRowOfLine(m_copySide, line);
+        if (row < 0)
+        {
+            continue;
+        }
+
+        int item = FindItem(row);
+        float top = GetItemTop(m_copySide, item);
+        if (top > pane.bottom)
+        {
+            break;
+        }
+        if (top + lineHeight >= pane.top && m_items[item].folded == 0)
+        {
+            items.push_back(item);
+        }
+    }
+
+    D2D1_RECT_F area = D2D1::RectF(GetPaneRect(SIDE_LEFT).left, pane.top, m_rect.right, pane.bottom);
+    m_canvas.PushClip(area);
+    for (size_t i = 0; i < items.size(); ++i)
+    {
+        // 위의 줄부터 차례로 출발한다. 줄이 많아도 기다리는 시간은 늘지 않는다.
+        float delay = COPY_STAGGER * i / items.size();
+        float ratio = std::clamp((time - delay) / COPY_FLY, 0.0f, 1.0f);
+        float move = GetEase(EASE_ELASTIC, ratio);
+        if (m_settings.motion == MOTION_SIMPLE)
+        {
+            move = GetEase(EASE_OUT, ratio);
+        }
+
+        float top = GetItemTop(m_copySide, items[i]);
+        float rise = GetItemTop(from, items[i]) - top;
+        float x = distance * (1.0f - move);
+        float y = rise * (1.0f - move);
+        if (m_settings.motion == MOTION_FULL)
+        {
+            y += std::sin(ratio * 9.0f + i * 0.75f) * WAVE * (1.0f - ratio) * std::min(1.0f, ratio * 6.0f);
+        }
+
+        D2D1_RECT_F line = D2D1::RectF(pane.left, top, pane.right, top + lineHeight);
+        m_canvas.PushMove(x, y, 1.0f, 1.0f, 0.0f, 0.0f);
+        if (ratio < 1.0f)
+        {
+            m_canvas.FillAlpha(line, 3.0f, theme.background, 0.92f);
+            m_canvas.FillAlpha(line, 3.0f, theme.mergeMark, 0.22f * (1.0f - ratio * 0.6f));
+        }
+        DrawItem(m_copySide, items[i], pane, top);
+        m_canvas.PopMove();
+
+        int number = rows[m_items[items[i]].row].line[m_copySide];
+        float light = (time - landed - i * 14.0f) / COPY_LIGHT;
+        if (light > 0.0f && light < 1.0f)
+        {
+            DrawLight(line, light);
+        }
+
+        // 띠는 줄이 닿은 뒤에 튀어나온다
+        float grow = GetEase(EASE_ELASTIC, (time - landed - i * 10.0f) / 420.0f);
+        DrawMergeMark(m_document.GetFile(m_copySide).lines[number], line, pane.left + GetNumberWidth(), grow);
+    }
+
+    // 지우기만 한 자리는 경계를 따라 빛이 지나간다
+    if (m_copyBegin == m_copyEnd)
+    {
+        int count = static_cast<int>(m_document.GetFile(m_copySide).lines.size());
+        float y = pane.top;
+        if (m_copyBegin < count)
+        {
+            y = GetItemTop(m_copySide, FindItem(m_document.GetRowOfLine(m_copySide, m_copyBegin)));
+        }
+        else if (count > 0)
+        {
+            y = GetItemTop(m_copySide, FindItem(m_document.GetRowOfLine(m_copySide, count - 1))) + lineHeight;
+        }
+        DrawLight(D2D1::RectF(pane.left, y - 5.0f, pane.right, y + 5.0f), std::min(1.0f, time / COPY_LIGHT));
+    }
+    m_canvas.PopClip();
+}
+
+// 합쳐서 들어온 줄은 줄 번호 옆에 띠를, 줄이 지워진 자리는 경계에 작은 표시를 남긴다
+void CCompareView::DrawMergeMark(const TextLine& line, const D2D1_RECT_F& rect, float x, float grow)
+{
+    const float WIDTH = 3.5f;
+    UINT32 color = m_settings.GetTheme().mergeMark;
+
+    if (!m_settings.mergeLog || grow <= 0.0f)
+    {
+        return;
+    }
+    if (m_document.IsMergeShown(line.mark))
+    {
+        float middle = (rect.top + rect.bottom) / 2.0f;
+        float half = (rect.bottom - rect.top) / 2.0f * std::min(1.0f, grow);
+        m_canvas.FillRect(D2D1::RectF(x - 7.0f, middle - half, x - 7.0f + WIDTH * grow, middle + half), color);
+    }
+    if (m_document.IsMergeShown(std::abs(line.cut)))
+    {
+        float y = rect.bottom;
+        if (line.cut < 0)
+        {
+            y = rect.top + 2.0f;
+        }
+        m_canvas.FillRect(D2D1::RectF(x - 7.0f, y - 2.0f, x + 9.0f, y), color);
+    }
 }
 
 void CCompareView::DrawMovingPane(Side side)
@@ -1883,7 +2060,7 @@ CCompareView::Shape CCompareView::GetShape() const
     shape.symbol = m_symbol;
 
     // 찾은 곳 표시나 위치 막대의 말풍선이 줄 위에 겹쳐 있으면 그 줄만 따로 그릴 수 없다
-    shape.covered = m_overMap || (m_hits != nullptr && !m_hits->empty()) || m_motion.IsMoving() || m_swapAnim.IsRunning() || m_zoomAnim.IsRunning();
+    shape.covered = m_overMap || (m_hits != nullptr && !m_hits->empty()) || m_motion.IsMoving() || m_swapAnim.IsRunning() || m_zoomAnim.IsRunning() || m_copyAnim.IsRunning();
     return shape;
 }
 
@@ -1968,6 +2145,12 @@ void CCompareView::DrawPane(Side side, const D2D1_RECT_F& pane)
         {
             item = m_sideItems[side][i];
         }
+
+        // 날아오는 줄은 DrawCopying 이 그린다
+        if (m_items[item].folded == 0 && IsCopying(side, m_document.GetRows()[m_items[item].row].line[side]))
+        {
+            continue;
+        }
         DrawItem(side, item, pane, pane.top + i * lineHeight - scroll);
     }
     m_canvas.PopClip();
@@ -2027,6 +2210,10 @@ void CCompareView::DrawItem(Side side, int index, const D2D1_RECT_F& pane, float
         {
             float center = (rect.top + rect.bottom) / 2.0f;
             m_canvas.FillRound(D2D1::RectF(rect.left + 3.0f, center - 3.0f, rect.left + 9.0f, center + 3.0f), 3.0f, theme.accent);
+        }
+        if (!IsCopying(side, line))
+        {
+            DrawMergeMark(m_document.GetFile(side).lines[line], rect, rect.left + GetNumberWidth(), 1.0f);
         }
         m_canvas.DrawText(mark, symbol, FONT_CODE, m_settings.GetFontSize(), TEXT_CENTER, theme.text);
 

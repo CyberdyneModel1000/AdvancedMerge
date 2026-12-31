@@ -17,6 +17,8 @@ enum MotionLevel
 
 enum EaseKind
 {
+    EASE_LINEAR,
+
     // 빠르게 시작해 천천히 멈춘다
     EASE_OUT,
 

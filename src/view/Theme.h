@@ -108,6 +108,9 @@ struct Theme
     UINT32 caption = NO_COLOR;
     UINT32 captionText = NO_COLOR;
 
+    // 합친 줄 옆의 색 띠
+    UINT32 mergeMark = NO_COLOR;
+
     // 정하지 않으면 단색으로 칠한다
     Shade menuShade;
     Shade toolShade;

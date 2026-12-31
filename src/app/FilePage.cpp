@@ -436,6 +436,12 @@ void CFilePage::OnContextMenu(float x, float y)
         AddItem(menu, CMD_PIN_LINE, L"맞출 줄로 고르기\tCtrl+M", true);
     }
     AddItem(menu, CMD_CLEAR_PINS, L"줄 맞춤 모두 풀기", true);
+    if (GetMergeAtCaret() != 0)
+    {
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AddItem(menu, CMD_LOG_REVERT, L"여기 합친 것만 되돌리기", true);
+        AddItem(menu, CMD_LOG_CONFIRM, L"여기 합친 것 확인함", true);
+    }
     OnCommand(m_host.ShowMenu(menu), 0);
 }
 
@@ -679,6 +685,65 @@ void CFilePage::Paste()
     }
 }
 
+// 방금 복사가 일어났으면 그 줄이 날아가는 모습을 보여 준다
+void CFilePage::ShowCopy(int revisionBefore)
+{
+    Side side = SIDE_LEFT;
+    int begin = 0;
+    int end = 0;
+
+    m_view.Update();
+    if (m_document.GetRevision() != revisionBefore && m_document.GetLastMerge(side, begin, end))
+    {
+        m_view.StartCopy(side, begin, end);
+    }
+}
+
+// 커서가 있는 줄에 달린 기록의 번호. 없으면 0
+int CFilePage::GetMergeAtCaret() const
+{
+    const std::vector<TextLine>& lines = m_document.GetFile(m_view.GetFocusSide()).lines;
+    int line = m_view.GetCaret().line;
+
+    if (!m_host.GetSettings().mergeLog || line < 0 || line >= static_cast<int>(lines.size()))
+    {
+        return 0;
+    }
+    if (m_document.IsMergeShown(lines[line].mark))
+    {
+        return lines[line].mark;
+    }
+    if (m_document.IsMergeShown(std::abs(lines[line].cut)))
+    {
+        return std::abs(lines[line].cut);
+    }
+    return 0;
+}
+
+// 합치기 전의 파일과 지금 내용을 새 탭에서 나란히 본다
+void CFilePage::CompareWithBefore(Side side)
+{
+    std::string before;
+    std::string now;
+    int badLine = 0;
+
+    if (!m_document.ReadBeforeMerge(side, before) || !m_document.GetFile(side).Encode(now, badLine))
+    {
+        m_host.ShowError(L"합치기 전의 내용을 읽지 못했습니다.");
+        return;
+    }
+
+    std::wstring name = GetFileName(m_document.GetFile(side).GetPath());
+    std::wstring beforeName = L"merge 전  " + name;
+    std::wstring nowName = L"지금  " + name;
+    if (m_host.GetSettings().newLeft)
+    {
+        std::swap(before, now);
+        std::swap(beforeName, nowName);
+    }
+    m_host.OpenMemoryPair(m_document.GetFile(side).GetPath(), before, now, beforeName, nowName);
+}
+
 void CFilePage::CopyRows(Side from)
 {
     int begin = 0;
@@ -689,8 +754,9 @@ void CFilePage::CopyRows(Side from)
     m_view.GetSelectedRows(begin, end);
 
     bool single = !m_view.HasSelection();
+    int revision = m_document.GetRevision();
     m_document.CopyRows(begin, end, from);
-    m_view.Update();
+    ShowCopy(revision);
     if (single)
     {
         // 다음 다른 줄로 옮겨 두면 같은 단추를 이어 눌러 한 줄씩 합칠 수 있다
@@ -1073,6 +1139,10 @@ bool CFilePage::IsEnabled(int command) const
     case CMD_DISK_RELOAD:
     case CMD_DISK_KEEP:
     case CMD_DISK_AUTO:
+    case CMD_LOG_CONFIRM_ALL:
+    case CMD_LOG_REVERT:
+    case CMD_LOG_CONFIRM:
+    case CMD_LOG_COMPARE:
         return true;
     default:
         return false;
@@ -1084,6 +1154,7 @@ bool CFilePage::OnCommand(int command, int value)
     Side side = m_view.GetFocusSide();
     TextPos caret;
     std::wstring error;
+    int revision = 0;
 
     if (!IsEnabled(command))
     {
@@ -1204,10 +1275,14 @@ bool CFilePage::OnCommand(int command, int value)
         m_view.GoToNext();
         break;
     case CMD_COPY_LEFT:
+        revision = m_document.GetRevision();
         m_document.CopyHunk(m_view.GetCurrentHunk(), SIDE_RIGHT, value != 0);
+        ShowCopy(revision);
         break;
     case CMD_COPY_RIGHT:
+        revision = m_document.GetRevision();
         m_document.CopyHunk(m_view.GetCurrentHunk(), SIDE_LEFT, value != 0);
+        ShowCopy(revision);
         break;
     case CMD_COPY_ROWS_LEFT:
         CopyRows(SIDE_RIGHT);
@@ -1253,6 +1328,33 @@ bool CFilePage::OnCommand(int command, int value)
         std::swap(m_changed[SIDE_LEFT], m_changed[SIDE_RIGHT]);
         m_view.StartSwap();
         break;
+    case CMD_LOG_REVERT:
+        if (value == 0)
+        {
+            value = GetMergeAtCaret();
+        }
+        if (!m_document.RevertMerge(value))
+        {
+            m_host.SetMessage(L"넣은 뒤에 고쳤거나 찾을 수 없어 되돌리지 않았습니다. merge 전과 비교에서 직접 옮기십시오");
+            return true;
+        }
+        m_host.SetMessage(L"합친 것 하나를 되돌렸습니다. Ctrl+Z 로 취소할 수 있습니다");
+        break;
+    case CMD_LOG_CONFIRM:
+        if (value == 0)
+        {
+            value = GetMergeAtCaret();
+        }
+        m_document.ConfirmMerge(value);
+        m_host.Redraw();
+        return true;
+    case CMD_LOG_CONFIRM_ALL:
+        m_document.ConfirmAllMerges();
+        m_host.Redraw();
+        return true;
+    case CMD_LOG_COMPARE:
+        CompareWithBefore(static_cast<Side>(value));
+        return true;
     case CMD_DISK_AUTO:
         m_host.GetSettings().autoReload = true;
         ReloadChanged();

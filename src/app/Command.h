@@ -109,6 +109,12 @@ enum CommandId
     CMD_FOLDER_DELETE_LEFT,
     CMD_FOLDER_DELETE_RIGHT,
 
+    // 합친 기록. value 는 기록 번호이고 0 이면 커서가 있는 줄의 기록이다
+    CMD_LOG_REVERT,
+    CMD_LOG_CONFIRM,
+    CMD_LOG_CONFIRM_ALL,
+    CMD_LOG_COMPARE,
+
     // 다른 프로그램이 파일을 바꿨다는 알림 줄
     CMD_DISK_RELOAD,
     CMD_DISK_KEEP,
@@ -172,6 +178,8 @@ enum CommandId
     CMD_SET_NEW_LEFT,
     CMD_SET_MOTION,
     CMD_SET_AUTO_RELOAD,
+    CMD_SET_MERGE_LOG,
+    CMD_SET_MERGE_LOG_CLEAR,
     CMD_SET_COLOR_EXPORT,
     CMD_SET_COLOR_IMPORT,
     CMD_SET_OK,

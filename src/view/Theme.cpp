@@ -809,6 +809,7 @@ static Theme FinishTheme(Theme t)
     Fill(t.checkedText, t.text);
     if (t.dark)
     {
+        Fill(t.mergeMark, 0xB294FF);
         Fill(t.selection, 0x264F78);
         Fill(t.selectBack, 0x04395E);
         Fill(t.lineColor[DIFF_COLOR_MOVED], 0x2F2746);
@@ -816,6 +817,7 @@ static Theme FinishTheme(Theme t)
     }
     else
     {
+        Fill(t.mergeMark, 0x8B5CF6);
         Fill(t.selection, 0xADD6FF);
         Fill(t.selectBack, 0xCCE8FF);
         Fill(t.lineColor[DIFF_COLOR_MOVED], 0xEFE9FA);

@@ -4,6 +4,7 @@
 
 #include "Page.h"
 #include "ShellMenu.h"
+#include "../core/MergeLog.h"
 #include "../core/Process.h"
 
 #include <commdlg.h>
@@ -356,6 +357,9 @@ void CSettingsWindow::DrawEditPage(float x, float y)
     m_ui.Label(L"저장", x, y + 112.0f, m_settings.GetTheme().text, 14.0f);
     m_ui.CheckBox(x, y + 144.0f, L"덮어쓰기 전의 파일을 백업", m_settings.makeBackup, CMD_SET_BACKUP, 0);
     m_ui.TextButton(D2D1::RectF(x, y + 178.0f, x + 130.0f, y + 208.0f), L"백업 폴더 열기", CMD_SET_BACKUP_FOLDER, 0);
+    m_ui.Label(L"merge 기록", x, y + 236.0f, m_settings.GetTheme().text, 14.0f);
+    m_ui.CheckBox(x, y + 268.0f, L"무엇을 합쳤는지 기록하고 표시", m_settings.mergeLog, CMD_SET_MERGE_LOG, 0);
+    m_ui.TextButton(D2D1::RectF(x, y + 302.0f, x + 130.0f, y + 332.0f), L"기록 모두 지우기", CMD_SET_MERGE_LOG_CLEAR, 0);
 }
 
 void CSettingsWindow::DrawLinkPage(float x, float y)
@@ -698,6 +702,20 @@ void CSettingsWindow::OnCommand(int command, int value, const D2D1_RECT_F& rect)
     }
     case CMD_SET_AUTO_RELOAD:
         m_settings.autoReload = !m_settings.autoReload;
+        break;
+    case CMD_SET_MERGE_LOG:
+        m_settings.mergeLog = !m_settings.mergeLog;
+        Preview();
+        break;
+    case CMD_SET_MERGE_LOG_CLEAR:
+        if (MessageBoxW(m_window, L"모든 파일의 merge 기록을 지웁니다. 소스 파일은 바뀌지 않습니다.", L"AdvancedMerge", MB_OKCANCEL | MB_ICONQUESTION) == IDOK)
+        {
+            Settings on = m_settings;
+            on.mergeLog = true;
+            UpdateMergeFolder(on);
+            CMergeLog::Clean(0);
+            UpdateMergeFolder(m_settings);
+        }
         break;
     case CMD_SET_COLOR_EXPORT:
         ExportColor();

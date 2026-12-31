@@ -25,6 +25,7 @@ add_library(core STATIC
     src/core/Document.cpp
     src/core/FolderCompare.cpp
     src/core/MergeEngine.cpp
+    src/core/MergeLog.cpp
     src/core/Process.cpp
     src/core/GitSetup.cpp
     src/core/Report.cpp)

@@ -32,6 +32,12 @@ struct TextLine
 
     // 파일의 마지막 줄이 줄바꿈 없이 끝나면 false 가 된다
     bool hasEnding = true;
+
+    // 합쳐서 들어온 줄이면 그 기록의 번호(MergeRecord::id). 줄과 함께 움직이므로 되돌리기나 편집을 해도 어긋나지 않는다.
+    int mark = 0;
+
+    // 이 줄 바로 아래의 줄들을 지운 기록의 번호. 파일 맨 앞을 지웠으면 남은 첫 줄에 음수로 적는다.
+    int cut = 0;
 };
 
 enum SaveResult

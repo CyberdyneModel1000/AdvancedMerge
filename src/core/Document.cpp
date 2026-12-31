@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <cwctype>
 #include <regex>
 
@@ -31,6 +32,7 @@ bool CDocument::Open(Side side, const std::wstring& path, std::wstring& error)
         return false;
     }
 
+    SettleMerges();
     m_options.pins.clear();
     m_files[side] = file;
     m_open[side] = true;
@@ -43,6 +45,7 @@ bool CDocument::Open(Side side, const std::wstring& path, std::wstring& error)
     }
     m_undo.clear();
     m_redo.clear();
+    AttachLog(side);
     Compare();
     return true;
 }
@@ -63,17 +66,18 @@ bool CDocument::Reload(std::wstring& error)
             return false;
         }
     }
+    SettleMerges();
+    m_undo.clear();
+    m_redo.clear();
     for (int i = SIDE_LEFT; i < SIDE_COUNT; ++i)
     {
         if (m_open[i] && !m_files[i].IsMemory())
         {
             m_files[i] = files[i];
             m_distance[i] = 0;
+            AttachLog(static_cast<Side>(i));
         }
     }
-
-    m_undo.clear();
-    m_redo.clear();
     Compare();
     return true;
 }
@@ -398,6 +402,12 @@ void CDocument::PushEdit(const Edit& edit)
     m_undo.push_back(edit);
     m_undo.back().group = m_group;
 
+    // 여러 변경을 묶어 할 때는 다 끝난 뒤에 한 번만 한다
+    if (m_group == 0)
+    {
+        UpdateShownMerges();
+    }
+
     // 저장 시점보다 뒤로 되돌아간 상태에서 새로 고치면, 저장된 상태로 가는 길이 사라진다
     if (m_distance[edit.side] < 0)
     {
@@ -441,6 +451,8 @@ void CDocument::CopyRange(const Hunk& range, Side from, bool append)
 
         // 복사해 온 줄도 받는 파일의 줄바꿈 형식을 따른다
         line.ending = ending;
+        line.mark = 0;
+        line.cut = 0;
         edit.after.push_back(line);
     }
 
@@ -452,7 +464,58 @@ void CDocument::CopyRange(const Hunk& range, Side from, bool append)
             edit.after[i].hasEnding = true;
         }
     }
+
+    // 무엇을 넣었는지 적어 둔다. 내용이 달라지지 않는 복사는 합친 것이 아니다.
+    int insertBegin = begin + (keepEnd - begin);
+    int insertCount = static_cast<int>(edit.after.size()) - (keepEnd - begin);
+    Merge merge;
+    if (!append)
+    {
+        merge.record.before.assign(target.begin() + range.lineBegin[to], target.begin() + range.lineEnd[to]);
+    }
+
+    bool changed = static_cast<int>(merge.record.before.size()) != insertCount;
+    for (int i = 0; i < insertCount && !changed; ++i)
+    {
+        changed = merge.record.before[i].text != edit.after[keepEnd - begin + i].text;
+    }
+    if (changed)
+    {
+        SYSTEMTIME now = {};
+        wchar_t time[32] = {};
+
+        GetLocalTime(&now);
+        swprintf(time, 32, L"%02d-%02d %02d:%02d", now.wMonth, now.wDay, now.wHour, now.wMinute);
+        merge.side = to;
+        merge.record.id = ++m_lastMerge;
+        merge.record.time = time;
+        merge.record.from = m_files[from].GetPath();
+        merge.record.toRight = to == SIDE_RIGHT;
+        merge.record.endingBefore = target.empty() || target.back().hasEnding;
+        edit.merge = merge.record.id;
+        for (size_t i = keepEnd - begin; i < edit.after.size(); ++i)
+        {
+            edit.after[i].mark = merge.record.id;
+            merge.record.after.push_back(edit.after[i].text);
+        }
+        if (insertCount == 0 && !edit.after.empty())
+        {
+            edit.after.back().cut = merge.record.id;
+        }
+        else if (insertCount == 0 && range.lineEnd[to] < static_cast<int>(target.size()))
+        {
+            // 맨 앞을 지우면 표시를 달 윗줄이 없다. 바로 아래 줄까지 변경에 넣고 거기에 단다.
+            edit.before.push_back(target[range.lineEnd[to]]);
+            edit.after.push_back(target[range.lineEnd[to]]);
+            edit.after.back().cut = -merge.record.id;
+        }
+        m_merges.push_back(merge);
+    }
     PushEdit(edit);
+    if (changed)
+    {
+        CMergeLog::Remember(m_merges.back().record, m_files[to].lines, insertBegin, insertBegin + insertCount);
+    }
 }
 
 void CDocument::CopyHunk(int index, Side from, bool append)
@@ -538,6 +601,7 @@ void CDocument::CopyAll(Side from, bool onlyMinor)
         }
     }
     m_group = 0;
+    UpdateShownMerges();
     Compare();
 }
 
@@ -633,6 +697,22 @@ TextPos CDocument::EditText(Side side, TextPos begin, TextPos end, const std::ws
     {
         TextLine line = last;
         line.text = parts[i];
+
+        // 여러 줄을 넣으면 첫 줄과 끝 줄만 원래 줄의 표시를 이어받는다. 가운데는 새로 쓴 줄이다.
+        if (parts.size() > 1 && i + 1 < parts.size())
+        {
+            line.mark = 0;
+            line.cut = 0;
+            if (i == 0 && !edit.before.empty())
+            {
+                line.mark = edit.before[0].mark;
+                line.cut = std::min(0, edit.before[0].cut);
+            }
+        }
+        else if (parts.size() > 1)
+        {
+            line.cut = std::max(0, line.cut);
+        }
         if (i + 1 < parts.size())
         {
             line.ending = m_files[side].GetMainEnding();
@@ -918,6 +998,7 @@ int CDocument::ReplaceAll(Side side, const std::wstring& text, const std::wstrin
         count += static_cast<int>(ranges.size());
     }
     m_group = 0;
+    UpdateShownMerges();
     if (count > 0)
     {
         Compare();
@@ -966,9 +1047,11 @@ bool CDocument::IsPinned(Side side, int line) const
 
 void CDocument::OpenMemory(Side side, const std::wstring& name, const std::string& bytes)
 {
+    SettleMerges();
     m_files[side].SetMemory(name, bytes);
     m_open[side] = true;
     m_distance[side] = 0;
+    AttachLog(side);
     m_undo.clear();
     m_redo.clear();
     m_options.pins.clear();
@@ -982,9 +1065,11 @@ bool CDocument::ReloadAs(Side side, TextEncoding encoding, std::wstring& error)
         error = m_files[side].GetError();
         return false;
     }
+    SettleMerges();
     m_distance[side] = 0;
     m_undo.clear();
     m_redo.clear();
+    AttachLog(side);
     Compare();
     return true;
 }
@@ -1018,6 +1103,7 @@ bool CDocument::Undo(Side& side, TextPos& caret)
         m_redo.push_back(edit);
     }
     while (group != 0 && !m_undo.empty() && m_undo.back().group == group);
+    UpdateShownMerges();
     if (group != 0)
     {
         Compare();
@@ -1046,6 +1132,7 @@ bool CDocument::Redo(Side& side, TextPos& caret)
         m_undo.push_back(edit);
     }
     while (group != 0 && !m_redo.empty() && m_redo.back().group == group);
+    UpdateShownMerges();
     if (group != 0)
     {
         Compare();
@@ -1068,7 +1155,395 @@ void CDocument::SwapSides()
     {
         edit.side = GetOtherSide(edit.side);
     }
+    for (Merge& merge : m_merges)
+    {
+        merge.side = GetOtherSide(merge.side);
+        merge.record.toRight = !merge.record.toRight;
+    }
     Compare();
+}
+
+// 되돌리기 목록이 비워지기 전에, 그 목록에 기대어 살아 있던 기록을 따로 세운다
+void CDocument::SettleMerges()
+{
+    std::vector<Merge> kept;
+
+    for (const Merge& merge : m_merges)
+    {
+        if (IsActive(merge))
+        {
+            kept.push_back(merge);
+            kept.back().settled = true;
+        }
+    }
+    m_merges = kept;
+}
+
+// 되돌린 기록인지는 되돌리기 목록만 보면 알 수 있다. 상태를 따로 적어 두지 않으므로 서로 어긋날 일이 없다.
+bool CDocument::IsActive(const Merge& merge) const
+{
+    bool active = merge.settled;
+
+    if (merge.confirmed)
+    {
+        return false;
+    }
+    for (const Edit& edit : m_undo)
+    {
+        if (edit.merge == merge.record.id)
+        {
+            active = true;
+        }
+        if (edit.revert == merge.record.id)
+        {
+            active = false;
+        }
+    }
+    return active;
+}
+
+void CDocument::UpdateShownMerges()
+{
+    m_shownMerges.clear();
+    if (m_merges.empty())
+    {
+        return;
+    }
+
+    // 기록이 수백 개여도 되돌리기 목록은 한 번만 훑는다
+    std::vector<int> made;
+    std::vector<int> reverted;
+    for (const Edit& edit : m_undo)
+    {
+        if (edit.merge != 0)
+        {
+            made.push_back(edit.merge);
+        }
+        if (edit.revert != 0)
+        {
+            reverted.push_back(edit.revert);
+        }
+    }
+    std::sort(made.begin(), made.end());
+    std::sort(reverted.begin(), reverted.end());
+    for (const Merge& merge : m_merges)
+    {
+        int id = merge.record.id;
+        bool alive = merge.settled || std::binary_search(made.begin(), made.end(), id);
+        if (alive && !merge.confirmed && !std::binary_search(reverted.begin(), reverted.end(), id))
+        {
+            m_shownMerges.push_back(id);
+        }
+    }
+    std::sort(m_shownMerges.begin(), m_shownMerges.end());
+}
+
+bool CDocument::IsMergeShown(int id) const
+{
+    return id != 0 && std::binary_search(m_shownMerges.begin(), m_shownMerges.end(), id);
+}
+
+// 저장해 둔 기록을 읽어 지금 내용에서 자리를 찾는다
+void CDocument::AttachLog(Side side)
+{
+    std::vector<Merge> kept;
+    CTextFile& file = m_files[side];
+
+    for (const Merge& merge : m_merges)
+    {
+        if (merge.side != side)
+        {
+            kept.push_back(merge);
+        }
+    }
+    m_merges = kept;
+    if (!file.IsMemory())
+    {
+        for (const MergeRecord& record : CMergeLog::Load(file.GetPath()))
+        {
+            Merge merge;
+            merge.side = side;
+            merge.settled = true;
+            merge.record = record;
+            merge.record.id = ++m_lastMerge;
+
+            int at = CMergeLog::Locate(record, file.lines);
+            int count = static_cast<int>(record.now.size());
+            for (int i = 0; at >= 0 && i < count; ++i)
+            {
+                file.lines[at + i].mark = merge.record.id;
+            }
+            if (count == 0 && at > 0)
+            {
+                file.lines[at - 1].cut = merge.record.id;
+            }
+            if (count == 0 && at == 0 && !file.lines.empty())
+            {
+                file.lines[0].cut = -merge.record.id;
+            }
+            m_merges.push_back(merge);
+        }
+    }
+    UpdateShownMerges();
+}
+
+// 줄을 한 번만 훑어 모든 기록의 자리를 구한다
+CDocument::Spans CDocument::FindSpans() const
+{
+    Spans spans;
+
+    for (int side = SIDE_LEFT; side < SIDE_COUNT; ++side)
+    {
+        const std::vector<TextLine>& lines = m_files[side].lines;
+        spans.marks[side].resize(m_lastMerge + 1);
+        spans.cuts[side].resize(m_lastMerge + 1);
+        for (size_t i = 0; i < lines.size(); ++i)
+        {
+            Span& mark = spans.marks[side][lines[i].mark];
+            Span& cut = spans.cuts[side][std::abs(lines[i].cut)];
+            if (mark.count == 0)
+            {
+                mark.begin = static_cast<int>(i);
+            }
+            mark.end = static_cast<int>(i) + 1;
+            ++mark.count;
+            cut.begin = static_cast<int>(i) + static_cast<int>(lines[i].cut >= 0);
+            ++cut.count;
+        }
+    }
+    return spans;
+}
+
+MergeItem CDocument::GetItem(const Merge& merge, const Spans& spans) const
+{
+    const std::vector<TextLine>& lines = m_files[merge.side].lines;
+    MergeItem item;
+
+    item.side = merge.side;
+    item.record = merge.record;
+    if (merge.record.after.empty())
+    {
+        // 줄을 나누면 표시가 둘로 늘 수 있다. 하나로 정할 수 없으면 찾지 못한 것으로 본다.
+        const Span& cut = spans.cuts[merge.side][merge.record.id];
+        if (cut.count == 1)
+        {
+            item.begin = cut.begin;
+        }
+
+        // 파일을 통째로 비웠으면 표시를 달 줄이 하나도 없다
+        if (lines.empty())
+        {
+            item.begin = 0;
+        }
+        item.end = item.begin;
+        if (item.begin >= 0)
+        {
+            item.state = MERGE_STATE_KEPT;
+        }
+        return item;
+    }
+
+    const Span& mark = spans.marks[merge.side][merge.record.id];
+    if (mark.count == 0)
+    {
+        return item;
+    }
+
+    // 넣은 줄이 끊기지 않고, 글자 하나까지 같을 때만 그대로 있는 것이다
+    item.begin = mark.begin;
+    item.end = mark.end;
+    item.state = MERGE_STATE_EDITED;
+    if (mark.end - mark.begin == mark.count && mark.count == static_cast<int>(merge.record.after.size()))
+    {
+        item.state = MERGE_STATE_KEPT;
+        for (int i = 0; i < mark.count; ++i)
+        {
+            if (lines[item.begin + i].text != merge.record.after[i])
+            {
+                item.state = MERGE_STATE_EDITED;
+            }
+        }
+    }
+    return item;
+}
+
+std::vector<MergeItem> CDocument::GetMergeItems() const
+{
+    std::vector<MergeItem> items;
+
+    if (m_shownMerges.empty())
+    {
+        return items;
+    }
+
+    Spans spans = FindSpans();
+    for (const Merge& merge : m_merges)
+    {
+        if (IsMergeShown(merge.record.id))
+        {
+            items.push_back(GetItem(merge, spans));
+        }
+    }
+    return items;
+}
+
+bool CDocument::RevertMerge(int id)
+{
+    if (!IsMergeShown(id))
+    {
+        return false;
+    }
+
+    CompareNow();
+    for (const Merge& merge : m_merges)
+    {
+        if (merge.record.id != id)
+        {
+            continue;
+        }
+
+        MergeItem item = GetItem(merge, FindSpans());
+        const std::vector<TextLine>& lines = m_files[merge.side].lines;
+        if (item.state != MERGE_STATE_KEPT)
+        {
+            return false;
+        }
+
+        // 앞줄까지 함께 바꿔야 지운 자리의 표시와, 파일 끝의 줄바꿈 유무를 되돌릴 수 있다
+        Edit edit;
+        bool hasHead = item.begin > 0;
+        bool atEnd = item.end == static_cast<int>(lines.size());
+        edit.side = merge.side;
+        edit.begin = item.begin - static_cast<int>(hasHead);
+        edit.revert = id;
+        edit.caretBefore.line = item.begin;
+        edit.caretAfter.line = item.begin;
+        edit.before.assign(lines.begin() + edit.begin, lines.begin() + item.end);
+        if (hasHead)
+        {
+            edit.after.push_back(lines[edit.begin]);
+            if (edit.after[0].cut == id)
+            {
+                edit.after[0].cut = 0;
+            }
+        }
+        for (const TextLine& line : merge.record.before)
+        {
+            edit.after.push_back(line);
+            edit.after.back().mark = 0;
+            edit.after.back().cut = 0;
+            edit.after.back().hasEnding = true;
+        }
+        if (atEnd && !edit.after.empty())
+        {
+            edit.after.back().hasEnding = merge.record.endingBefore;
+        }
+        if (!hasHead && !atEnd && lines[item.end].cut == -id)
+        {
+            edit.before.push_back(lines[item.end]);
+            edit.after.push_back(lines[item.end]);
+            edit.after.back().cut = 0;
+        }
+        PushEdit(edit);
+        Compare();
+        return true;
+    }
+    return false;
+}
+
+void CDocument::ConfirmMerge(int id)
+{
+    for (Merge& merge : m_merges)
+    {
+        if (merge.record.id != id)
+        {
+            continue;
+        }
+        merge.confirmed = true;
+        UpdateShownMerges();
+
+        // 저장해 둔 기록에서도 바로 지운다. 편집을 저장하지 않고 닫아도 다시 나타나지 않는다.
+        if (!m_files[merge.side].IsMemory())
+        {
+            CMergeLog::Remove(m_files[merge.side].GetPath(), merge.record);
+        }
+        return;
+    }
+}
+
+void CDocument::ConfirmAllMerges()
+{
+    std::vector<int> shown = m_shownMerges;
+
+    for (int id : shown)
+    {
+        ConfirmMerge(id);
+    }
+}
+
+bool CDocument::GetLastMerge(Side& side, int& begin, int& end) const
+{
+    if (m_undo.empty() || m_undo.back().merge == 0)
+    {
+        return false;
+    }
+    for (const Merge& merge : m_merges)
+    {
+        if (merge.record.id == m_undo.back().merge)
+        {
+            MergeItem item = GetItem(merge, FindSpans());
+            side = item.side;
+            begin = item.begin;
+            end = item.end;
+            return item.begin >= 0;
+        }
+    }
+    return false;
+}
+
+// 지금 저장된 내용에 맞춰 기록을 쓴다. 자리와 앞뒤 줄을 새로 적어야 다음에 열었을 때 잘 찾는다.
+void CDocument::WriteLog(Side side)
+{
+    std::vector<MergeRecord> records;
+
+    if (m_files[side].IsMemory())
+    {
+        return;
+    }
+
+    Spans spans = FindSpans();
+    for (Merge& merge : m_merges)
+    {
+        if (merge.side != side || !IsMergeShown(merge.record.id))
+        {
+            continue;
+        }
+
+        MergeItem item = GetItem(merge, spans);
+        if (item.begin >= 0)
+        {
+            CMergeLog::Remember(merge.record, m_files[side].lines, item.begin, item.end);
+        }
+        records.push_back(merge.record);
+    }
+    CMergeLog::Save(m_files[side].GetPath(), records);
+}
+
+bool CDocument::ReadBeforeMerge(Side side, std::string& bytes) const
+{
+    if (m_files[side].IsMemory() || !m_open[side])
+    {
+        return false;
+    }
+    if (CMergeLog::ReadBase(m_files[side].GetPath(), bytes))
+    {
+        return true;
+    }
+
+    // 아직 저장하지 않았으면 디스크에 있는 것이 합치기 전의 내용이다
+    CTextFile file;
+    int badLine = 0;
+    return file.Load(m_files[side].GetPath()) && file.Encode(bytes, badLine);
 }
 
 bool CDocument::IsOpen(Side side) const
@@ -1089,11 +1564,20 @@ SaveResult CDocument::Save(Side side, int& badLine)
         other = SIDE_RIGHT;
     }
     m_files[side].ResolveEncoding(m_files[other]);
+    for (const MergeItem& item : GetMergeItems())
+    {
+        if (item.side == side)
+        {
+            CMergeLog::KeepBase(m_files[side].GetPath());
+            break;
+        }
+    }
 
     SaveResult result = m_files[side].Save(badLine);
     if (result == SAVE_OK)
     {
         m_distance[side] = 0;
+        WriteLog(side);
     }
     return result;
 }
@@ -1125,11 +1609,13 @@ int CDocument::GetRevision() const
 
 void CDocument::Close(Side side)
 {
+    SettleMerges();
     m_files[side] = CTextFile();
     m_open[side] = false;
     m_distance[side] = 0;
     m_undo.clear();
     m_redo.clear();
+    AttachLog(side);
     Compare();
 }
 

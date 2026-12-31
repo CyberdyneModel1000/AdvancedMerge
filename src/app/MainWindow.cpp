@@ -129,6 +129,7 @@ CMainWindow::CMainWindow() : m_ui(m_canvas, m_settings), m_logo(m_canvas, m_sett
     LoadSettings(m_settings);
     m_diffGrid.columns = { { L"종류", 90.0f, false }, { L"왼쪽 줄", 104.0f, false }, { L"오른쪽 줄", 104.0f, false }, { L"내용", 0.0f, true } };
     m_findGrid.columns = { { L"위치", 130.0f, false }, { L"내용", 0.0f, true } };
+    m_mergeGrid.columns = { { L"위치", 130.0f, false }, { L"시각", 100.0f, false }, { L"상태", 120.0f, false }, { L"가져온 곳", 170.0f, false }, { L"내용", 0.0f, true } };
     m_recentGrid.columns = { { L"", 0.0f, false } };
 }
 
@@ -806,12 +807,18 @@ void CMainWindow::OnCreate()
     }
     SetTimer(m_window, TIMER_BLINK, 530, nullptr);
     m_watch.Start(m_window, WM_CHECK_DISK);
+
+    // 확인하지 않고 잊은 기록이 끝없이 남지 않게 한다
+    const int KEEP_DAYS = 30;
+    UpdateMergeFolder(m_settings);
+    CMergeLog::Clean(KEEP_DAYS);
     ApplyTheme();
 }
 
 // 테마나 화면 배율이 바뀐 뒤 색과 글꼴에 의존하는 것을 모두 다시 만든다
 void CMainWindow::ApplyTheme()
 {
+    UpdateMergeFolder(m_settings);
     const Theme& theme = m_settings.GetTheme();
     BOOL dark = FALSE;
 
@@ -1202,11 +1209,12 @@ void CMainWindow::OpenPair(const std::wstring& left, const std::wstring& right)
     }
 }
 
-void CMainWindow::OpenMemoryPair(const std::wstring& name, const std::string& left, const std::string& right)
+void CMainWindow::OpenMemoryPair(const std::wstring& name, const std::string& left, const std::string& right, const std::wstring& leftName, const std::wstring& rightName)
 {
     std::unique_ptr<CFilePage> page(new CFilePage(*this));
 
     page->OpenMemory(name, left, right);
+    page->SetNames(leftName, rightName);
     AddPage(std::move(page));
 }
 
@@ -1270,7 +1278,7 @@ void CMainWindow::OpenClipboard()
     int length = WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0, nullptr, nullptr);
     std::string bytes(length, '\0');
     WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), &bytes[0], length, nullptr, nullptr);
-    OpenMemoryPair(L"클립보드.txt", bytes, std::string());
+    OpenMemoryPair(L"클립보드.txt", bytes, std::string(), std::wstring(), std::wstring());
 }
 
 // 경로 칸이나 끌어 놓기로 한쪽을 연다
@@ -1580,6 +1588,88 @@ void CMainWindow::FillFindGrid()
 }
 
 // 입력 칸은 Windows 의 창이라 자리가 바뀔 때만 옮긴다. 매번 옮기면 깜빡인다.
+// 합친 것을 새 것부터 보여 준다
+void CMainWindow::FillMergeGrid()
+{
+    static const wchar_t* const states[] = { L"그대로", L"넣은 뒤 고침", L"지금은 없음" };
+    CFilePage* file = GetFilePage();
+
+    m_mergeGrid.rows.clear();
+    m_mergeGrid.selected = -1;
+    m_mergeItems.clear();
+    if (file == nullptr || !m_settings.mergeLog)
+    {
+        return;
+    }
+    m_mergeItems = file->GetDocument().GetMergeItems();
+    std::reverse(m_mergeItems.begin(), m_mergeItems.end());
+    for (const MergeItem& item : m_mergeItems)
+    {
+        GridRow row;
+        std::wstring place = L"왼쪽";
+        std::wstring text;
+
+        if (item.side == SIDE_RIGHT)
+        {
+            place = L"오른쪽";
+        }
+        if (item.begin >= 0)
+        {
+            place += L"  " + std::to_wstring(item.begin + 1);
+            if (item.end > item.begin + 1)
+            {
+                place += L"-" + std::to_wstring(item.end);
+            }
+        }
+
+        // 빈 줄이나 괄호보다 뜻이 있는 첫 줄을 보여 준다
+        for (const std::wstring& line : item.record.after)
+        {
+            size_t first = line.find_first_not_of(L" \t{}");
+            if (first != std::wstring::npos)
+            {
+                text = line.substr(line.find_first_not_of(L" \t"));
+                break;
+            }
+        }
+        if (item.record.after.empty())
+        {
+            text = L"(" + std::to_wstring(item.record.before.size()) + L"줄 지움)";
+            for (const TextLine& line : item.record.before)
+            {
+                size_t first = line.text.find_first_not_of(L" \t");
+                if (first != std::wstring::npos)
+                {
+                    text += L"  " + line.text.substr(first);
+                    break;
+                }
+            }
+        }
+        row.cells = { place, item.record.time, states[item.state], GetFileName(item.record.from), text };
+        row.mark = m_settings.GetTheme().mergeMark;
+        m_mergeGrid.rows.push_back(row);
+    }
+}
+
+void CMainWindow::GoToMerge(int row)
+{
+    if (row < 0 || row >= static_cast<int>(m_mergeItems.size()))
+    {
+        return;
+    }
+    m_mergeGrid.selected = row;
+
+    const MergeItem& item = m_mergeItems[row];
+    if (item.begin < 0)
+    {
+        SetMessage(L"지금 파일에서는 이 내용을 찾을 수 없습니다");
+        return;
+    }
+    TextPos position;
+    position.line = item.begin;
+    GetFilePage()->GetView().SetCaret(item.side, position, false);
+}
+
 void CMainWindow::PlaceEdit(EditId id, const D2D1_RECT_F& rect, bool visible)
 {
     if (visible != m_editShown[id])
@@ -1688,6 +1778,7 @@ void CMainWindow::PaintAll()
         m_gridRevision = file->GetRevision();
         FillDiffGrid();
         FillFindGrid();
+        FillMergeGrid();
     }
 
     m_ui.Begin();
@@ -2269,7 +2360,7 @@ void CMainWindow::DrawDocumentStatus()
 
 void CMainWindow::DrawBottom()
 {
-    static const wchar_t* const names[BOTTOM_COUNT] = { L"차이 목록", L"찾기 결과" };
+    static const wchar_t* const names[BOTTOM_COUNT] = { L"차이 목록", L"찾기 결과", L"합친 내용" };
 
     const Theme& theme = m_settings.GetTheme();
     CFilePage* file = GetFilePage();
@@ -2280,6 +2371,13 @@ void CMainWindow::DrawBottom()
     if (file == nullptr)
     {
         return;
+    }
+
+    int tabs = BOTTOM_COUNT;
+    if (!m_settings.mergeLog)
+    {
+        --tabs;
+        m_bottomTab = std::min(m_bottomTab, static_cast<int>(BOTTOM_FIND));
     }
     m_canvas.FillRect(m_bottomRect, theme.panel);
     m_canvas.DrawLine(0.0f, top + 0.5f, m_bottomRect.right, top + 0.5f, theme.border, 1.0f);
@@ -2295,6 +2393,21 @@ void CMainWindow::DrawBottom()
             m_diffGrid.ShowSelected();
         }
         m_diffGrid.Draw(m_ui, body, CMD_BOTTOM_ITEM);
+    }
+    else if (m_bottomTab == BOTTOM_MERGE)
+    {
+        body.top += 6.0f;
+        float tool = 90.0f;
+        float y = top + 3.0f;
+        bool picked = m_mergeGrid.selected >= 0 && m_mergeGrid.selected < static_cast<int>(m_mergeItems.size());
+        bool kept = picked && m_mergeItems[m_mergeGrid.selected].state == MERGE_STATE_KEPT;
+        m_ui.ToolButton(tool, y, ICON_UNDO, L"이것만 되돌리기", CMD_LOG_REVERT, L"고른 것만 합치기 전으로 돌리기", kept);
+        m_ui.ToolButton(tool, y, ICON_CHECK, L"확인함", CMD_LOG_CONFIRM, L"고른 것의 표시와 기록 지우기", picked);
+        m_ui.ToolSeparator(tool, y);
+        m_ui.ToolButton(tool, y, ICON_NONE, L"모두 확인함", CMD_LOG_CONFIRM_ALL, L"두 파일의 표시와 기록을 모두 지우기", !m_mergeItems.empty());
+        m_ui.ToolButton(tool, y, ICON_NONE, L"왼쪽 merge 전과 비교", CMD_LOG_COMPARE, L"왼쪽 파일을 합치기 전과 나란히 보기", file->GetDocument().IsOpen(SIDE_LEFT));
+        m_ui.ToolButton(tool, y, ICON_NONE, L"오른쪽 merge 전과 비교", CMD_LOG_COMPARE + 10000, L"오른쪽 파일을 합치기 전과 나란히 보기", file->GetDocument().IsOpen(SIDE_RIGHT));
+        m_mergeGrid.Draw(m_ui, body, CMD_BOTTOM_ITEM);
     }
     else
     {
@@ -2318,7 +2431,7 @@ void CMainWindow::DrawBottom()
     }
 
     m_canvas.DrawLine(0.0f, body.bottom + 0.5f, m_bottomRect.right, body.bottom + 0.5f, theme.border, 1.0f);
-    for (int i = 0; i < BOTTOM_COUNT; ++i)
+    for (int i = 0; i < tabs; ++i)
     {
         DrawPanelTab(x, body.bottom, names[i], CMD_BOTTOM_TAB, i, i == m_bottomTab);
     }
@@ -2435,6 +2548,12 @@ void CMainWindow::OnMouseDown(float x, float y, int clicks, bool shift)
         Redraw();
         return;
     }
+    if (m_mergeGrid.OnMouseDown(x, y) && m_bottomTab == BOTTOM_MERGE && IsInside(m_bottomRect, x, y))
+    {
+        m_drag = DRAG_GRID;
+        Redraw();
+        return;
+    }
     if (m_findGrid.OnMouseDown(x, y) && m_bottomTab == BOTTOM_FIND && IsInside(m_bottomRect, x, y))
     {
         m_drag = DRAG_GRID;
@@ -2501,6 +2620,7 @@ void CMainWindow::OnMouseMove(float x, float y, bool pressed)
         case DRAG_GRID:
             m_diffGrid.OnMouseMove(y, true);
             m_findGrid.OnMouseMove(y, true);
+            m_mergeGrid.OnMouseMove(y, true);
             Redraw();
             return;
         case DRAG_PAGE:
@@ -2547,6 +2667,7 @@ void CMainWindow::OnMouseUp()
     m_drag = DRAG_NONE;
     m_diffGrid.OnMouseUp();
     m_findGrid.OnMouseUp();
+    m_mergeGrid.OnMouseUp();
     if (GetPage() != nullptr)
     {
         GetPage()->OnMouseUp();
@@ -2570,6 +2691,10 @@ void CMainWindow::OnWheel(float x, float y, float notches, bool sideways, bool c
         if (m_bottomTab == BOTTOM_DIFF)
         {
             m_diffGrid.Scroll(-notches * 3.0f);
+        }
+        else if (m_bottomTab == BOTTOM_MERGE)
+        {
+            m_mergeGrid.Scroll(-notches * 3.0f);
         }
         else
         {
@@ -3129,6 +3254,19 @@ void CMainWindow::OnHit(const UiHit& hit)
         m_findOptions.useRegex = !m_findOptions.useRegex;
         UpdateFind();
         return;
+    case CMD_LOG_REVERT:
+    case CMD_LOG_CONFIRM:
+        if (m_mergeGrid.selected >= 0 && m_mergeGrid.selected < static_cast<int>(m_mergeItems.size()))
+        {
+            OnCommand(hit.command, m_mergeItems[m_mergeGrid.selected].record.id);
+        }
+        return;
+    case CMD_LOG_COMPARE:
+        OnCommand(CMD_LOG_COMPARE, SIDE_LEFT);
+        return;
+    case CMD_LOG_COMPARE + 10000:
+        OnCommand(CMD_LOG_COMPARE, SIDE_RIGHT);
+        return;
     case CMD_SIDE_ITEM:
     {
         CFolderPage* folder = GetFolderPage();
@@ -3155,6 +3293,10 @@ void CMainWindow::OnHit(const UiHit& hit)
         if (m_bottomTab == BOTTOM_DIFF)
         {
             GetFilePage()->GetView().GoToHunk(hit.value);
+        }
+        else if (m_bottomTab == BOTTOM_MERGE)
+        {
+            GoToMerge(hit.value);
         }
         else
         {
@@ -3418,6 +3560,11 @@ void CMainWindow::OnCommand(int command, int value)
         if (GetPage() != nullptr)
         {
             GetPage()->OnCommand(command, value);
+        }
+        if (command == CMD_LOG_CONFIRM || command == CMD_LOG_CONFIRM_ALL || command == CMD_SAVE)
+        {
+            // 내용은 그대로이고 기록만 바뀌었으므로 목록을 새로 채우게 한다
+            m_gridRevision = -1;
         }
         if (command == CMD_SWAP || command == CMD_SAVE || command == CMD_SAVE_AS_LEFT || command == CMD_SAVE_AS_RIGHT)
         {

@@ -90,6 +90,251 @@ static void TestRoundTrip()
     Check(badLine == 0, "cp949 bad line");
 }
 
+static std::string ReadAll(const std::wstring& path)
+{
+    CTextFile file;
+    std::string bytes;
+    int badLine = 0;
+
+    file.Load(path);
+    file.Encode(bytes, badLine);
+    return bytes;
+}
+
+static void WriteAll(const std::wstring& path, const std::string& bytes)
+{
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    DWORD written = 0;
+
+    WriteFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr);
+    CloseHandle(file);
+}
+
+static std::vector<std::wstring> GetTexts(const CTextFile& file)
+{
+    std::vector<std::wstring> texts;
+
+    for (const TextLine& line : file.lines)
+    {
+        texts.push_back(line.text);
+    }
+    return texts;
+}
+
+static std::string EncodeSide(const CDocument& document, Side side)
+{
+    std::string bytes;
+    int badLine = 0;
+
+    Check(document.GetFile(side).Encode(bytes, badLine), "encode side");
+    return bytes;
+}
+
+// 합치기, 되돌리기, 편집, 저장, 다시 열기, 바깥에서 고치기를 마구 섞는다.
+// 기록이 파일 내용을 바꾸는 일은 "하나만 되돌리기" 뿐이고, 그때도 그 자리만 바뀌어야 한다.
+static void TestMergeLog()
+{
+    static const char* const words[] = { "{", "}", "break;", "int a;", "int b;", "foo(1);", "return value;", "// \xC7\xD1\xB1\xDB", "", "x += step;" };
+    wchar_t temp[MAX_PATH] = {};
+    std::mt19937 random(130);
+    int reverted = 0;
+    int found = 0;
+    int kept = 0;
+
+    GetTempPathW(MAX_PATH, temp);
+    std::wstring folder = std::wstring(temp) + L"amlogtest";
+    std::wstring paths[SIDE_COUNT] = { folder + L"\\l.cpp", folder + L"\\r.cpp" };
+    CreateDirectoryW(folder.c_str(), nullptr);
+    CMergeLog::SetFolder(folder + L"\\log");
+    CMergeLog::Clean(0);
+
+    for (int turn = 0; turn < 250; ++turn)
+    {
+        CDocument document;
+        std::wstring error;
+        TextPos caret;
+        Side side = SIDE_LEFT;
+
+        for (const std::wstring& path : paths)
+        {
+            std::string bytes;
+            int count = random() % 40;
+            for (int i = 0; i < count; ++i)
+            {
+                bytes += words[random() % 10];
+                bytes += "\r\n";
+            }
+            if (random() % 3 == 0)
+            {
+                bytes += "last";
+            }
+            WriteAll(path, bytes);
+        }
+        CMergeLog::Clean(0);
+        document.Open(SIDE_LEFT, paths[SIDE_LEFT], error);
+        document.Open(SIDE_RIGHT, paths[SIDE_RIGHT], error);
+
+        for (int step = 0; step < 60; ++step)
+        {
+            int kind = random() % 16;
+            int hunks = static_cast<int>(document.GetHunks().size());
+            int rows = static_cast<int>(document.GetRows().size());
+            Side pick = static_cast<Side>(random() % SIDE_COUNT);
+            int badLine = 0;
+
+            if (kind < 3 && hunks > 0)
+            {
+                std::string before = EncodeSide(document, SIDE_LEFT) + "|" + EncodeSide(document, SIDE_RIGHT);
+                size_t count = document.GetMergeItems().size();
+                document.CopyHunk(random() % hunks, pick, random() % 5 == 0);
+
+                // 방금 합친 것을 되돌리면 바이트까지 처음과 같아야 한다
+                std::vector<MergeItem> items = document.GetMergeItems();
+                if (items.size() > count && random() % 2 == 0)
+                {
+                    Check(document.RevertMerge(items.back().record.id), "revert at once");
+                    Check(EncodeSide(document, SIDE_LEFT) + "|" + EncodeSide(document, SIDE_RIGHT) == before, "revert at once bytes");
+                    Check(document.GetMergeItems().size() <= count, "revert drops item");
+                }
+            }
+            else if (kind == 3 && rows > 0)
+            {
+                int begin = random() % rows;
+                document.CopyRows(begin, begin + 1 + random() % 3, pick);
+            }
+            else if (kind == 4)
+            {
+                document.CopyAll(pick, false);
+            }
+            else if (kind == 5 || kind == 6)
+            {
+                document.Undo(side, caret);
+            }
+            else if (kind == 7)
+            {
+                document.Redo(side, caret);
+            }
+            else if (kind < 11)
+            {
+                int lines = static_cast<int>(document.GetFile(pick).lines.size());
+                TextPos begin;
+                TextPos end;
+                begin.line = random() % (lines + 1);
+                begin.column = random() % 6;
+                end = begin;
+                if (random() % 3 == 0)
+                {
+                    end.line += random() % 3;
+                    end.column = random() % 6;
+                }
+                static const wchar_t* const texts[] = { L"z", L"\r\n", L"new\r\nline\r\n", L"" };
+                begin = document.LimitPosition(pick, begin);
+                end = document.LimitPosition(pick, end);
+                if (end.line > begin.line || end.column >= begin.column)
+                {
+                    document.EditText(pick, begin, end, texts[random() % 4], random() % 2 == 0);
+                }
+            }
+            else if (kind == 11)
+            {
+                Check(document.Save(pick, badLine) == SAVE_OK, "log save");
+                Check(ReadAll(document.GetFile(pick).GetPath()) == EncodeSide(document, pick), "log save bytes");
+            }
+            else if (kind == 12)
+            {
+                // 둘 다 저장하고 다시 읽는다. 찾은 기록은 반드시 저장할 때와 같은 자리여야 한다.
+                document.Save(SIDE_LEFT, badLine);
+                document.Save(SIDE_RIGHT, badLine);
+                std::vector<MergeItem> before = document.GetMergeItems();
+                std::string bytes = EncodeSide(document, SIDE_LEFT) + "|" + EncodeSide(document, SIDE_RIGHT);
+                Check(document.Reload(error), "log reload");
+                Check(EncodeSide(document, SIDE_LEFT) + "|" + EncodeSide(document, SIDE_RIGHT) == bytes, "log reload bytes");
+                std::vector<MergeItem> after = document.GetMergeItems();
+                Check(before.size() == after.size(), "log reload count");
+                for (const MergeItem& item : after)
+                {
+                    for (const MergeItem& old : before)
+                    {
+                        bool same = old.side == item.side && old.record.after == item.record.after && old.record.line == item.record.line && old.record.above == item.record.above;
+                        if (same && item.state == MERGE_STATE_KEPT && old.begin >= 0)
+                        {
+                            ++found;
+                            Check(item.begin == item.record.line, "log located line");
+                        }
+                    }
+                }
+            }
+            else if (kind == 13)
+            {
+                // 다른 프로그램이 앞뒤에 줄을 더 넣었다
+                std::string bytes = ReadAll(document.GetFile(pick).GetPath());
+                WriteAll(document.GetFile(pick).GetPath(), "// outside\r\n" + bytes);
+                document.Reload(error);
+                Check(EncodeSide(document, pick) == "// outside\r\n" + bytes, "outside bytes");
+            }
+            else if (kind == 14)
+            {
+                document.SwapSides();
+            }
+            else
+            {
+                std::vector<MergeItem> items = document.GetMergeItems();
+                if (!items.empty())
+                {
+                    MergeItem item = items[random() % items.size()];
+                    std::vector<std::wstring> expected = GetTexts(document.GetFile(item.side));
+                    std::string bytes = EncodeSide(document, item.side);
+                    bool ok = document.RevertMerge(item.record.id);
+                    Check(ok == (item.state == MERGE_STATE_KEPT), "revert only kept");
+                    if (ok)
+                    {
+                        ++reverted;
+                        expected.erase(expected.begin() + item.begin, expected.begin() + item.end);
+                        for (size_t i = 0; i < item.record.before.size(); ++i)
+                        {
+                            expected.insert(expected.begin() + item.begin + i, item.record.before[i].text);
+                        }
+                        Check(GetTexts(document.GetFile(item.side)) == expected, "revert only there");
+                        if (random() % 2 == 0)
+                        {
+                            document.Undo(side, caret);
+                            Check(EncodeSide(document, item.side) == bytes, "undo revert");
+                        }
+                    }
+                    else
+                    {
+                        Check(EncodeSide(document, item.side) == bytes, "refused revert");
+                    }
+                }
+            }
+
+            for (const MergeItem& item : document.GetMergeItems())
+            {
+                if (item.state != MERGE_STATE_KEPT)
+                {
+                    continue;
+                }
+                ++kept;
+                std::vector<std::wstring> texts = GetTexts(document.GetFile(item.side));
+                Check(std::vector<std::wstring>(texts.begin() + item.begin, texts.begin() + item.end) == item.record.after, "kept text");
+            }
+        }
+
+        // 저장한 뒤 모두 확인하면 남는 것이 없다
+        int badLine = 0;
+        document.Save(SIDE_LEFT, badLine);
+        document.Save(SIDE_RIGHT, badLine);
+        document.ConfirmAllMerges();
+        Check(document.GetMergeItems().empty(), "confirm all");
+        document.Reload(error);
+        Check(document.GetMergeItems().empty(), "confirm all saved");
+    }
+    printf("merge log: kept %d, reverted %d, found again %d\n", kept, reverted, found);
+    Check(reverted > 100 && found > 100, "merge log coverage");
+    CMergeLog::Clean(0);
+    CMergeLog::SetFolder(std::wstring());
+}
+
 static std::string EncodeFile(const CTextFile& file)
 {
     std::string bytes;
@@ -841,6 +1086,7 @@ int main()
     TestDeferredCompare();
     TestOutdatedPosition();
     TestKoreanSafety();
+    TestMergeLog();
     TestRandomDiff();
     TestAlignment();
     TestOptions();

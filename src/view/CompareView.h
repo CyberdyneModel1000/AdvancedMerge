@@ -117,6 +117,10 @@ public:
     // 커서가 놓인 이름이 함수 호출이나 정의처럼 괄호로 이어지는지
     bool IsFunctionSymbol() const;
 
+    // 방금 side 쪽에 들어온 줄이 반대쪽에서 미끄러져 온 것처럼 보여 준다. 내용은 이미 바뀌어 있다.
+    // begin 과 end 가 같으면 그 자리의 줄이 지워진 것이다.
+    void StartCopy(Side side, int begin, int end);
+
     // 좌우를 바꾼 직후에 부른다. 양쪽 코드가 서로 자리를 바꾸며 미끄러진다.
     void StartSwap();
 
@@ -216,6 +220,10 @@ private:
     void SettleScroll();
     void DrawScene();
     void DrawMovingPane(Side side);
+    void DrawCopying();
+    void DrawLight(const D2D1_RECT_F& rect, float ratio);
+    void DrawMergeMark(const TextLine& line, const D2D1_RECT_F& rect, float x, float grow);
+    bool IsCopying(Side side, int line) const;
     void DrawSymbols(Side side, int row, int line, const D2D1_RECT_F& text);
     std::vector<int> FindSymbol(const std::wstring& text, const std::vector<SyntaxSpan>& quiet) const;
 
@@ -287,6 +295,12 @@ private:
     CAnim m_swapAnim;
     CAnim m_zoomAnim;
     CAnim m_buttonAnim;
+
+    // 미끄러져 들어오고 있는 줄
+    CAnim m_copyAnim;
+    Side m_copySide = SIDE_LEFT;
+    int m_copyBegin = 0;
+    int m_copyEnd = 0;
 
     std::wstring m_symbol;
     bool m_symbolIsFunction = false;

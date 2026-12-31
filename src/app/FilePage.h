@@ -97,6 +97,9 @@ private:
     void BackUp(const std::wstring& path) const;
     void SaveAs(Side side);
     void CopyRows(Side from);
+    void ShowCopy(int revisionBefore);
+    int GetMergeAtCaret() const;
+    void CompareWithBefore(Side side);
     void PinLine();
     void ChooseEncoding(Side side);
 
