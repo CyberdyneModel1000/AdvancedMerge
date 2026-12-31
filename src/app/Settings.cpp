@@ -203,15 +203,9 @@ void LoadSettings(Settings& settings)
     settings.autoReload = ReadBool(path, SECTION_VIEW, L"AutoReload");
     settings.mergeLog = ReadBool(path, SECTION_VIEW, L"MergeLog");
 
-    // 원격 접속처럼 Windows 가 움직임을 꺼 둔 환경이면 처음에는 우리도 끈다
-    BOOL allowed = TRUE;
-    MotionLevel motion = MOTION_FULL;
-    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &allowed, 0);
-    if (!allowed)
-    {
-        motion = MOTION_OFF;
-    }
-    settings.motion = static_cast<MotionLevel>(ReadInt(path, SECTION_VIEW, L"Motion", motion, MOTION_OFF, MOTION_FULL));
+    // 1.4.0 까지는 Windows 의 애니메이션 효과가 꺼져 있으면 "끄기" 로 저장되었다.
+    // 그때 저장된 값을 물려받지 않도록 이름을 바꿔 읽는다. 처음 값은 언제나 "탄성 있게" 이다.
+    settings.motion = static_cast<MotionLevel>(ReadInt(path, SECTION_VIEW, L"MotionLevel", MOTION_FULL, MOTION_OFF, MOTION_FULL));
     settings.showSide = ReadInt(path, SECTION_VIEW, L"ShowSide", 1, 0, 1) == 1;
     settings.showBottom = ReadInt(path, SECTION_VIEW, L"ShowBottom", 1, 0, 1) == 1;
     settings.sideWidth = static_cast<float>(ReadInt(path, SECTION_VIEW, L"SideWidth", 250, 120, 1000));
@@ -286,7 +280,7 @@ void SaveSettings(const Settings& settings)
     WriteInt(path, SECTION_VIEW, L"CodeMap", static_cast<int>(settings.codeMap));
     WriteInt(path, SECTION_VIEW, L"NewLeft", static_cast<int>(settings.newLeft));
     WriteInt(path, SECTION_VIEW, L"AutoReload", static_cast<int>(settings.autoReload));
-    WriteInt(path, SECTION_VIEW, L"Motion", settings.motion);
+    WriteInt(path, SECTION_VIEW, L"MotionLevel", settings.motion);
     WriteInt(path, SECTION_VIEW, L"MergeLog", static_cast<int>(settings.mergeLog));
     WriteInt(path, SECTION_VIEW, L"ShowSide", static_cast<int>(settings.showSide));
     WriteInt(path, SECTION_VIEW, L"ShowBottom", static_cast<int>(settings.showBottom));

@@ -64,7 +64,7 @@ struct Settings
     // 무엇을 합쳤는지 기록할지. 끄면 표시도 하지 않고 파일도 만들지 않는다.
     bool mergeLog = false;
 
-    // 움직임의 정도. 처음에는 Windows 의 "애니메이션 효과" 설정을 따른다.
+    // 움직임의 정도. 처음 값은 "탄성 있게" 이고 Windows 설정과는 상관없다.
     MotionLevel motion = MOTION_FULL;
 
     // 다른 프로그램이 파일을 바꾸면 묻지 않고 다시 읽을지. 저장하지 않은 편집이 있으면 켜져 있어도 묻는다.
