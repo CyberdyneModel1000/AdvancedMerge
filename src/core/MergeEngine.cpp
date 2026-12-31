@@ -256,5 +256,6 @@ SaveResult CMergeEngine::Save(const std::wstring& path, int& badLine) const
         file.lines.back().hasEnding = lastEnding;
     }
     file.SetPath(path);
+    file.ResolveEncoding(m_files[SIDE_RIGHT]);
     return file.Save(badLine);
 }

@@ -66,6 +66,14 @@ public:
     // SAVE_CANNOT_ENCODE 이면 badLine 에 문제가 된 줄 번호(0부터)를 넣는다.
     SaveResult Save(int& badLine);
 
+    // 영문만 있던 파일에 한글이 들어왔으면 어떤 인코딩으로 저장할지 정한다. 저장하기 직전에 부른다.
+    // other 는 비교하는 반대쪽 파일이다. 한글을 복사해 온 곳과 같은 인코딩을 쓰는 것이 가장 안전하다.
+    void ResolveEncoding(const CTextFile& other);
+    TextEncoding GetEncoding() const;
+
+    // 어떤 글자인지 알 수 없어 바이트 그대로 들고 있는 곳의 수
+    int GetEscapeCount() const;
+
     // 우리가 읽은 뒤에 다른 프로그램이 파일을 바꿨는지 확인한다
     bool IsChangedOnDisk() const;
 
@@ -87,8 +95,14 @@ public:
     std::vector<TextLine> lines;
 
 private:
-    static bool IsValidUtf8(const std::string& bytes, size_t begin);
     static std::wstring ToWide(const char* data, size_t size, UINT codePage);
+    static std::string FromWide(const wchar_t* data, size_t size, UINT codePage);
+
+    // 글자로 바꾼다. 바꿀 수 없는 바이트는 0xDC00 을 더한 특별한 글자로 남겨 두었다가 저장할 때 원래 바이트로 되돌린다.
+    static std::wstring Decode(const char* data, size_t size, UINT codePage, int& escapes);
+    static bool IsMostlyUtf8(const std::string& bytes);
+    bool EncodeLine(const std::wstring& text, UINT codePage, std::string& bytes) const;
+    bool IsPlainText() const;
 
     void SplitLines(const std::wstring& text);
 
@@ -97,6 +111,14 @@ private:
     TextEncoding m_encoding = ENCODING_UTF8;
     FILETIME m_diskTime = {};
     bool m_isMemory = false;
+
+    // 영문만 있어 인코딩을 알 수 없던 파일인지와, 비어 있던 파일인지
+    bool m_plain = true;
+    bool m_empty = true;
+    int m_escapes = 0;
+
+    // UTF-16 파일이 홀수 바이트로 끝날 때 남는 하나
+    std::string m_tail;
     bool m_forced = false;
     TextEncoding m_forcedEncoding = ENCODING_UTF8;
 };

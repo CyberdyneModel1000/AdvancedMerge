@@ -784,6 +784,12 @@ void CCompareView::DeleteText(bool forward, bool word)
         if (m_caret.column < static_cast<int>(text.size()))
         {
             end.column = m_caret.column + 1;
+
+            // 이모지처럼 두 칸을 쓰는 글자는 함께 지운다. 반만 남으면 저장할 수 없는 글자가 된다.
+            if (end.column < static_cast<int>(text.size()) && IS_SURROGATE_PAIR(text[m_caret.column], text[end.column]))
+            {
+                ++end.column;
+            }
             while (word && end.column < static_cast<int>(text.size()) && IsWordChar(text[end.column]) == IsWordChar(text[m_caret.column]))
             {
                 ++end.column;
@@ -800,6 +806,10 @@ void CCompareView::DeleteText(bool forward, bool word)
         if (m_caret.column > 0)
         {
             begin.column = m_caret.column - 1;
+            if (begin.column > 0 && IS_SURROGATE_PAIR(text[begin.column - 1], text[begin.column]))
+            {
+                --begin.column;
+            }
             while (word && begin.column > 0 && IsWordChar(text[begin.column - 1]) == IsWordChar(text[m_caret.column - 1]))
             {
                 --begin.column;

@@ -758,8 +758,13 @@ void CFilePage::ChooseEncoding(Side side)
     }
     if (choice > 0)
     {
+        // 저장하지 못했으면 원래 인코딩으로 되돌린다. 그대로 두면 다음 저장이 다른 형식이 된다.
+        TextEncoding before = m_document.GetFile(side).GetEncoding();
         m_document.GetFile(side).SetEncoding(static_cast<TextEncoding>(choice - 1));
-        SaveSide(side);
+        if (!SaveSide(side))
+        {
+            m_document.GetFile(side).SetEncoding(before);
+        }
         AfterChange();
     }
 }
@@ -844,7 +849,7 @@ bool CFilePage::SaveSide(Side side)
     m_recoveryRevision = -1;
     UpdateRecovery();
     UpdateDiskState();
-    m_host.SetMessage(L"저장했습니다  " + file.GetPath());
+    m_host.SetMessage(L"저장했습니다 (" + file.GetEncodingName() + L")  " + file.GetPath());
     return true;
 }
 
@@ -1309,6 +1314,11 @@ std::wstring CFilePage::GetIssueText() const
     if (ignored > 0)
     {
         text += L"   무시한 차이 " + std::to_wstring(ignored) + L"곳";
+    }
+    int broken = m_document.GetFile(SIDE_LEFT).GetEscapeCount() + m_document.GetFile(SIDE_RIGHT).GetEscapeCount();
+    if (broken > 0)
+    {
+        text += L"   읽을 수 없는 글자 " + std::to_wstring(broken) + L"개(원래대로 저장)";
     }
     if (!m_view.GetSymbol().empty())
     {

@@ -1,11 +1,55 @@
 // CTextFile 의 구현. 인코딩 판별 순서는 BOM, UTF-8 검사, 나머지는 CP949 이다.
+//
+// 한글이 깨지지 않게 하는 원칙
+// 1. 고치지 않은 줄은 바이트 하나까지 원래대로 저장된다. 해석하지 못한 바이트도 버리지 않고 들고 있는다.
+// 2. 표현할 수 없는 글자를 물음표로 바꾸지 않는다. 저장을 멈추고 줄 번호를 알린다.
+// 3. 파일을 바꾸기 전에, 쓸 내용을 다시 읽어 보아 화면의 내용과 같은지 확인한다.
 
 #include "TextFile.h"
+
+#include <cwctype>
+#include <unordered_set>
 
 // 이보다 큰 파일은 줄 목록으로 만들 때 메모리를 너무 많이 쓰므로 열지 않는다
 static const LONGLONG MAX_FILE_BYTES = 512LL * 1024 * 1024;
 
 static const UINT CODE_PAGE_KOREAN = 949;
+
+// 해석하지 못한 바이트를 담는 글자의 시작. 짝 없이 혼자 쓰일 수 없는 자리라 진짜 글자와 겹치지 않는다.
+static const wchar_t ESCAPE_BASE = 0xDC00;
+
+static bool IsHighSurrogate(wchar_t c)
+{
+    return c >= 0xD800 && c <= 0xDBFF;
+}
+
+static bool IsLowSurrogate(wchar_t c)
+{
+    return c >= 0xDC00 && c <= 0xDFFF;
+}
+
+// Visual Studio 가 아닌 곳에서 주로 쓰고 UTF-8 로 읽는 것이 정해진 파일인지
+static bool IsUtf8Kind(const std::wstring& path)
+{
+    static const std::unordered_set<std::wstring> extensions =
+    {
+        L".js", L".ts", L".java", L".kt", L".py", L".json", L".xml", L".xaml", L".html", L".htm", L".css", L".md",
+        L".yml", L".yaml", L".toml", L".cmake", L".sh", L".vcxproj", L".filters", L".props", L".csproj", L".sln", L".gitignore"
+    };
+
+    size_t dot = path.find_last_of(L'.');
+    if (dot == std::wstring::npos)
+    {
+        return false;
+    }
+
+    std::wstring extension = path.substr(dot);
+    for (wchar_t& c : extension)
+    {
+        c = static_cast<wchar_t>(towlower(c));
+    }
+    return extensions.count(extension) > 0;
+}
 
 static bool GetWriteTime(const std::wstring& path, FILETIME& time)
 {
@@ -85,10 +129,14 @@ void CTextFile::Parse(const std::string& bytes)
 {
     std::wstring text;
 
+    m_escapes = 0;
+    m_empty = bytes.empty();
+    m_plain = false;
+    m_tail.clear();
     if (bytes.size() >= 3 && bytes.compare(0, 3, "\xEF\xBB\xBF") == 0)
     {
         m_encoding = ENCODING_UTF8_BOM;
-        text = ToWide(bytes.data() + 3, bytes.size() - 3, CP_UTF8);
+        text = Decode(bytes.data() + 3, bytes.size() - 3, CP_UTF8, m_escapes);
     }
     else if (bytes.size() >= 2 && bytes.compare(0, 2, "\xFF\xFE") == 0)
     {
@@ -110,21 +158,29 @@ void CTextFile::Parse(const std::string& bytes)
             text.push_back(static_cast<wchar_t>(low | (high << 8)));
         }
     }
-    else if (m_forced && m_forcedEncoding == ENCODING_CP949)
+    else if ((m_forced && m_forcedEncoding == ENCODING_CP949) || (!m_forced && !IsMostlyUtf8(bytes)))
     {
         m_encoding = ENCODING_CP949;
-        text = ToWide(bytes.data(), bytes.size(), CODE_PAGE_KOREAN);
-    }
-    else if (IsValidUtf8(bytes, 0) || m_forced)
-    {
-        // 영문만 있는 파일도 여기로 온다. CP949 와 바이트가 같으므로 문제가 없다.
-        m_encoding = ENCODING_UTF8;
-        text = ToWide(bytes.data(), bytes.size(), CP_UTF8);
+        text = Decode(bytes.data(), bytes.size(), CODE_PAGE_KOREAN, m_escapes);
     }
     else
     {
-        m_encoding = ENCODING_CP949;
-        text = ToWide(bytes.data(), bytes.size(), CODE_PAGE_KOREAN);
+        // 영문만 있는 파일도 여기로 온다. 아직 인코딩을 알 수 없으므로 표시해 두고, 한글이 들어오면 저장할 때 정한다.
+        m_encoding = ENCODING_UTF8;
+        text = Decode(bytes.data(), bytes.size(), CP_UTF8, m_escapes);
+        m_plain = !m_forced;
+        for (char c : bytes)
+        {
+            if (static_cast<unsigned char>(c) >= 0x80)
+            {
+                m_plain = false;
+                break;
+            }
+        }
+    }
+    if ((m_encoding == ENCODING_UTF16_LE || m_encoding == ENCODING_UTF16_BE) && bytes.size() % 2 != 0)
+    {
+        m_tail = bytes.substr(bytes.size() - 1);
     }
 
     SplitLines(text);
@@ -178,6 +234,7 @@ void CTextFile::SplitLines(const std::wstring& text)
 bool CTextFile::Encode(std::string& bytes, int& badLine) const
 {
     UINT codePage = CP_UTF8;
+    std::wstring whole;
 
     bytes.clear();
     badLine = -1;
@@ -244,21 +301,141 @@ bool CTextFile::Encode(std::string& bytes, int& badLine) const
             continue;
         }
 
-        int length = static_cast<int>(text.size());
-        int need = WideCharToMultiByte(codePage, 0, text.data(), length, nullptr, 0, nullptr, nullptr);
-        std::string part(need, '\0');
-        WideCharToMultiByte(codePage, 0, text.data(), length, &part[0], need, nullptr, nullptr);
-
-        // 되돌려 본 글자가 다르면 물음표 같은 대체 글자로 바뀐 것이다. 조용히 망가뜨리지 않고 멈춘다.
-        if (codePage == CODE_PAGE_KOREAN && ToWide(part.data(), part.size(), codePage) != text)
+        if (!EncodeLine(text, codePage, bytes))
         {
             badLine = static_cast<int>(i);
             return false;
         }
-        bytes += part;
+        whole += text;
+    }
+    bytes += m_tail;
+
+    // 다 만든 것을 처음부터 다시 읽어 본다. 줄마다 확인했어도 이어 붙인 자리에서 달라질 수 있다.
+    if (m_encoding != ENCODING_UTF16_LE && m_encoding != ENCODING_UTF16_BE)
+    {
+        size_t skip = 0;
+        int escapes = 0;
+        if (m_encoding == ENCODING_UTF8_BOM)
+        {
+            skip = 3;
+        }
+        if (Decode(bytes.data() + skip, bytes.size() - skip, codePage, escapes) != whole)
+        {
+            badLine = 0;
+            return false;
+        }
+    }
+    return true;
+}
+
+// 한 줄을 바이트로 바꾼다. 하나라도 다른 글자로 바뀌게 되면 false
+bool CTextFile::EncodeLine(const std::wstring& text, UINT codePage, std::string& bytes) const
+{
+    size_t begin = 0;
+
+    for (size_t i = 0; i <= text.size(); ++i)
+    {
+        bool lone = false;
+        if (i < text.size() && IsHighSurrogate(text[i]) && i + 1 < text.size() && IsLowSurrogate(text[i + 1]))
+        {
+            // 이모지처럼 두 칸을 쓰는 글자
+            ++i;
+            continue;
+        }
+        if (i < text.size())
+        {
+            lone = IsHighSurrogate(text[i]) || IsLowSurrogate(text[i]);
+        }
+        if (i < text.size() && !lone)
+        {
+            continue;
+        }
+
+        if (i > begin)
+        {
+            std::string part = FromWide(text.data() + begin, i - begin, codePage);
+            if (ToWide(part.data(), part.size(), codePage).compare(0, std::wstring::npos, text, begin, i - begin) != 0)
+            {
+                return false;
+            }
+            bytes += part;
+        }
+        begin = i + 1;
+        if (lone)
+        {
+            // 이 파일에서 읽을 때 남겨 둔 바이트만 되돌린다. 다른 파일에서 복사해 온 것은 뜻을 알 수 없어 쓰지 않는다.
+            if (m_escapes == 0 || text[i] < ESCAPE_BASE + 0x80 || text[i] > ESCAPE_BASE + 0xFF)
+            {
+                return false;
+            }
+            bytes.push_back(static_cast<char>(text[i] - ESCAPE_BASE));
+        }
+    }
+    return true;
+}
+
+bool CTextFile::IsPlainText() const
+{
+    for (const TextLine& line : lines)
+    {
+        for (wchar_t c : line.text)
+        {
+            if (c >= 0x80)
+            {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+void CTextFile::ResolveEncoding(const CTextFile& other)
+{
+    std::string bytes;
+    int badLine = 0;
+
+    // 새로 만든 빈 파일은 반대쪽 형식을 통째로 따른다
+    if (m_plain && m_empty && !other.m_empty)
+    {
+        m_encoding = other.m_encoding;
+        m_plain = other.m_plain;
+    }
+    if (!m_plain || IsPlainText())
+    {
+        return;
     }
 
-    return true;
+    // 영문만 있던 파일을 BOM 없는 UTF-8 로 저장하면 한국어 Windows 의 Visual Studio 가 CP949 로 읽어 주석이 깨진다
+    m_plain = false;
+    m_encoding = ENCODING_CP949;
+    if (IsUtf8Kind(m_path))
+    {
+        m_encoding = ENCODING_UTF8;
+    }
+    if (!other.m_plain)
+    {
+        m_encoding = other.m_encoding;
+    }
+    if (m_encoding == ENCODING_UTF16_LE || m_encoding == ENCODING_UTF16_BE)
+    {
+        m_encoding = ENCODING_UTF8_BOM;
+    }
+
+    // CP949 에 없는 글자가 있으면 어디서나 바르게 읽히는 BOM 있는 UTF-8 로 한다
+    if (!Encode(bytes, badLine))
+    {
+        m_encoding = ENCODING_UTF8_BOM;
+    }
+}
+
+TextEncoding CTextFile::GetEncoding() const
+{
+    return m_encoding;
+}
+
+int CTextFile::GetEscapeCount() const
+{
+    return m_escapes;
 }
 
 void CTextFile::SetMemory(const std::wstring& name, const std::string& bytes)
@@ -292,6 +469,7 @@ bool CTextFile::LoadAs(TextEncoding encoding)
 void CTextFile::SetEncoding(TextEncoding encoding)
 {
     m_encoding = encoding;
+    m_plain = false;
 }
 
 SaveResult CTextFile::Save(int& badLine)
@@ -385,6 +563,10 @@ const std::wstring& CTextFile::GetError() const
 
 std::wstring CTextFile::GetEncodingName() const
 {
+    if (m_plain)
+    {
+        return L"ASCII";
+    }
     switch (m_encoding)
     {
     case ENCODING_UTF8_BOM:
@@ -432,54 +614,87 @@ std::wstring CTextFile::GetEndingName() const
     return L"CR";
 }
 
-// UTF-8 규칙에 맞는 바이트열인지 확인한다. 하나라도 어긋나면 한국어 Windows 의 CP949 로 본다.
-bool CTextFile::IsValidUtf8(const std::string& bytes, size_t begin)
+// 이 자리에서 시작하는 UTF-8 글자의 바이트 수. 규칙에 어긋나면 0
+static size_t GetUtf8Length(const char* data, size_t size)
 {
-    size_t i = begin;
+    unsigned char first = static_cast<unsigned char>(data[0]);
+    unsigned char low = 0x80;
+    unsigned char high = 0xBF;
+    size_t length = 0;
 
-    while (i < bytes.size())
+    if (first < 0x80)
     {
-        unsigned char c = static_cast<unsigned char>(bytes[i]);
-        size_t follow = 0;
+        return 1;
+    }
+    if (first >= 0xC2 && first <= 0xDF)
+    {
+        length = 2;
+    }
+    if (first >= 0xE0 && first <= 0xEF)
+    {
+        length = 3;
+    }
+    if (first >= 0xF0 && first <= 0xF4)
+    {
+        length = 4;
+    }
+    if (length == 0 || length > size)
+    {
+        return 0;
+    }
 
-        if (c < 0x80)
+    // 같은 글자를 더 길게 적은 것과, 글자가 없는 번호는 둘째 바이트에서 걸러진다
+    if (first == 0xE0)
+    {
+        low = 0xA0;
+    }
+    if (first == 0xED)
+    {
+        high = 0x9F;
+    }
+    if (first == 0xF0)
+    {
+        low = 0x90;
+    }
+    if (first == 0xF4)
+    {
+        high = 0x8F;
+    }
+    for (size_t i = 1; i < length; ++i)
+    {
+        unsigned char next = static_cast<unsigned char>(data[i]);
+        if (next < low || next > high)
         {
+            return 0;
+        }
+        low = 0x80;
+        high = 0xBF;
+    }
+    return length;
+}
+
+// UTF-8 로 볼지 CP949 로 볼지 정한다. 잘못된 바이트가 몇 개 섞였다고 파일 전체를 CP949 로 읽으면 한글이 모두 깨져 보인다.
+bool CTextFile::IsMostlyUtf8(const std::string& bytes)
+{
+    size_t good = 0;
+    size_t bad = 0;
+
+    for (size_t i = 0; i < bytes.size(); )
+    {
+        size_t length = GetUtf8Length(bytes.data() + i, bytes.size() - i);
+        if (length == 0)
+        {
+            ++bad;
             ++i;
             continue;
         }
-        if (c >= 0xC2 && c <= 0xDF)
+        if (length > 1)
         {
-            follow = 1;
+            ++good;
         }
-        else if (c >= 0xE0 && c <= 0xEF)
-        {
-            follow = 2;
-        }
-        else if (c >= 0xF0 && c <= 0xF4)
-        {
-            follow = 3;
-        }
-        else
-        {
-            return false;
-        }
-
-        if (i + follow >= bytes.size())
-        {
-            return false;
-        }
-        for (size_t k = 1; k <= follow; ++k)
-        {
-            unsigned char next = static_cast<unsigned char>(bytes[i + k]);
-            if (next < 0x80 || next > 0xBF)
-            {
-                return false;
-            }
-        }
-        i += follow + 1;
+        i += length;
     }
-
-    return true;
+    return bad == 0 || (good >= 3 && good > bad * 2);
 }
 
 std::wstring CTextFile::ToWide(const char* data, size_t size, UINT codePage)
@@ -494,4 +709,72 @@ std::wstring CTextFile::ToWide(const char* data, size_t size, UINT codePage)
     std::wstring result(need, L'\0');
     MultiByteToWideChar(codePage, 0, data, length, &result[0], need);
     return result;
+}
+
+std::string CTextFile::FromWide(const wchar_t* data, size_t size, UINT codePage)
+{
+    if (size == 0)
+    {
+        return std::string();
+    }
+
+    int length = static_cast<int>(size);
+    int need = WideCharToMultiByte(codePage, 0, data, length, nullptr, 0, nullptr, nullptr);
+    std::string result(need, '\0');
+    WideCharToMultiByte(codePage, 0, data, length, &result[0], need, nullptr, nullptr);
+    return result;
+}
+
+std::wstring CTextFile::Decode(const char* data, size_t size, UINT codePage, int& escapes)
+{
+    std::wstring text = ToWide(data, size, codePage);
+
+    // 거의 모든 파일은 되돌렸을 때 바이트가 똑같다. 다를 때만 한 글자씩 따진다.
+    if (FromWide(text.data(), text.size(), codePage).compare(0, std::string::npos, data, size) == 0)
+    {
+        return text;
+    }
+
+    text.clear();
+    for (size_t i = 0; i < size; )
+    {
+        unsigned char c = static_cast<unsigned char>(data[i]);
+        size_t length = 0;
+        std::wstring letter;
+
+        if (c < 0x80)
+        {
+            text.push_back(static_cast<wchar_t>(c));
+            ++i;
+            continue;
+        }
+        if (codePage == CP_UTF8)
+        {
+            length = GetUtf8Length(data + i, size - i);
+        }
+        else if (i + 1 < size && static_cast<unsigned char>(data[i + 1]) >= 0x41)
+        {
+            length = 2;
+        }
+
+        // 되돌려서 같은 바이트가 나오는 것만 글자로 인정한다
+        if (length > 0)
+        {
+            letter = ToWide(data + i, length, codePage);
+            if (FromWide(letter.data(), letter.size(), codePage).compare(0, std::string::npos, data + i, length) != 0)
+            {
+                length = 0;
+            }
+        }
+        if (length == 0)
+        {
+            text.push_back(static_cast<wchar_t>(ESCAPE_BASE + c));
+            ++escapes;
+            ++i;
+            continue;
+        }
+        text += letter;
+        i += length;
+    }
+    return text;
 }

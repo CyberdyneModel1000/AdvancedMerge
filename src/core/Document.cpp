@@ -1083,6 +1083,13 @@ bool CDocument::IsModified(Side side) const
 
 SaveResult CDocument::Save(Side side, int& badLine)
 {
+    Side other = SIDE_LEFT;
+    if (side == SIDE_LEFT)
+    {
+        other = SIDE_RIGHT;
+    }
+    m_files[side].ResolveEncoding(m_files[other]);
+
     SaveResult result = m_files[side].Save(badLine);
     if (result == SAVE_OK)
     {

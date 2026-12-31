@@ -55,7 +55,15 @@ static void TestRoundTrip()
         std::string("\xFF\xFE" "a\0\r\0\n\0", 8),
         std::string("\xFE\xFF" "\0a\0\n", 6),
         "\xED\x95\x9C\xEA\xB8\x80\n",
-        "\xC7\xD1\xB1\xDB\r\n"
+        "\xC7\xD1\xB1\xDB\r\n",
+
+        // 글자 중간에서 끊긴 것, 두 인코딩이 섞인 것, 뜻이 없는 바이트
+        "\xC7\xD1\xB1\r\n// \xC7\r\nabc\n",
+        "\xED\x95\x9C\xEA\xB8\x80 \xED\x95\x9C\xEA\xB8\x80\n\xC7\xD1\n",
+        "\xED\x95\x9C\xEA\xB8\x80\r\n\xC7\xD1\xB1\xDB \xC1\xD6\xBC\xAE\r\n",
+        "\xE0\x80\x80\xED\xA0\x80\xF0\x9F\x98\x80",
+        "\x80\xFF\xFE\x81\x41\xC9\xFE\xFE\xA1",
+        std::string("\xFF\xFE" "a\0b", 5)
     };
 
     for (const std::string& sample : samples)
@@ -80,6 +88,116 @@ static void TestRoundTrip()
     korean.lines[0].text = L"\x0E01";
     Check(!korean.Encode(bytes, badLine), "cp949 reject");
     Check(badLine == 0, "cp949 bad line");
+}
+
+static std::string EncodeFile(const CTextFile& file)
+{
+    std::string bytes;
+    int badLine = 0;
+
+    Check(file.Encode(bytes, badLine), "encode file");
+    return bytes;
+}
+
+// 한글 주석이 깨지던 상황들. 어떤 경우에도 고치지 않은 줄의 바이트는 그대로여야 한다.
+static void TestKoreanSafety()
+{
+    const std::string korean949 = "// \xC7\xD1\xB1\xDB\r\n";
+    const std::string korean8 = "// \xED\x95\x9C\xEA\xB8\x80\r\n";
+    std::mt19937 random(949);
+    std::string bytes;
+    int badLine = 0;
+
+    // 영문만 있던 파일에 CP949 파일의 한글을 복사하면 CP949 로 저장된다
+    CTextFile plain;
+    CTextFile other;
+    plain.Parse("int a;\r\n");
+    other.Parse(korean949);
+    Check(plain.GetEncodingName() == L"ASCII", "plain name");
+    plain.lines.push_back(other.lines[0]);
+    plain.ResolveEncoding(other);
+    Check(EncodeFile(plain) == "int a;\r\n" + korean949, "copy to plain 949");
+
+    // 반대쪽이 UTF-8(BOM) 이면 그것을 따른다
+    plain.Parse("int a;\r\n");
+    other.Parse("\xEF\xBB\xBF" + korean8);
+    plain.lines.push_back(other.lines[0]);
+    plain.ResolveEncoding(other);
+    Check(EncodeFile(plain) == "\xEF\xBB\xBFint a;\r\n" + korean8, "copy to plain utf8 bom");
+
+    // 둘 다 영문이면 한글은 CP949, CP949 에 없는 글자가 있으면 BOM 있는 UTF-8
+    plain.SetMemory(L"a.cpp", "int a;\n");
+    other.SetMemory(L"a.cpp", "int a;\n");
+    plain.lines[0].text = L"\xD55C\xAE00";
+    plain.ResolveEncoding(other);
+    Check(EncodeFile(plain) == "\xC7\xD1\xB1\xDB\n", "typed korean");
+    plain.SetMemory(L"a.cpp", "int a;\n");
+    plain.lines[0].text = L"\x0E01";
+    plain.ResolveEncoding(other);
+    Check(EncodeFile(plain).compare(0, 3, "\xEF\xBB\xBF") == 0, "typed thai");
+    plain.SetMemory(L"a.json", "{}\n");
+    plain.lines[0].text = L"\xD55C";
+    plain.ResolveEncoding(other);
+    Check(EncodeFile(plain) == "\xED\x95\x9C\n", "json korean");
+
+    // 이미 한글이 있던 파일은 반대쪽이 무엇이든 제 인코딩을 지킨다
+    plain.Parse(korean8);
+    other.Parse(korean949);
+    plain.ResolveEncoding(other);
+    plain.lines.push_back(other.lines[0]);
+    Check(EncodeFile(plain) == korean8 + korean8, "keep utf8");
+
+    // 뜻을 모르는 바이트를 다른 파일로 옮기는 것은 막는다
+    other.Parse("\xC7\xD1 \xC7\r\n");
+    Check(other.GetEscapeCount() == 1, "escape count");
+    plain.Parse(korean8);
+    plain.lines.push_back(other.lines[0]);
+    Check(!plain.Encode(bytes, badLine) && badLine == 1, "foreign escape");
+
+    // 아무 바이트나 섞은 파일도 한 줄만 고치면 나머지는 그대로 남는다
+    for (int turn = 0; turn < 3000; ++turn)
+    {
+        std::string first;
+        std::string last;
+        for (int i = 0; i < 40; ++i)
+        {
+            for (std::string* part : { &first, &last })
+            {
+                int kind = random() % 6;
+                if (kind == 0)
+                {
+                    part->push_back(static_cast<char>(random() % 256));
+                }
+                else if (kind < 3)
+                {
+                    *part += "\xC7\xD1\xB1\xDB";
+                }
+                else if (kind == 3)
+                {
+                    *part += "\xED\x95\x9C";
+                }
+                else
+                {
+                    *part += "x ";
+                }
+            }
+        }
+
+        CTextFile file;
+        file.Parse(first + "\nEDIT\n" + last);
+        Check(EncodeFile(file) == first + "\nEDIT\n" + last, "random round trip");
+        for (TextLine& line : file.lines)
+        {
+            if (line.text == L"EDIT")
+            {
+                line.text = L"changed";
+            }
+        }
+        if (file.GetEncodingName().compare(0, 6, L"UTF-16") != 0)
+        {
+            Check(EncodeFile(file) == first + "\nchanged\n" + last, "random edit");
+        }
+    }
 }
 
 // 행 목록을 한쪽씩 읽으면 원래 파일의 줄이 빠짐없이 순서대로 나와야 한다
@@ -722,6 +840,7 @@ int main()
     TestAppendCopy();
     TestDeferredCompare();
     TestOutdatedPosition();
+    TestKoreanSafety();
     TestRandomDiff();
     TestAlignment();
     TestOptions();

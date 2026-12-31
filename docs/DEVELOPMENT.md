@@ -69,6 +69,14 @@ Release에서는 배열 범위를 벗어나도 티가 나지 않습니다. Visua
 cmake -B dbg -DCMAKE_TOOLCHAIN_FILE=cmake-mingw.toolchain -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS="-D_GLIBCXX_DEBUG -O1"
 ```
 
+## 한글을 깨뜨리지 않는 방법
+
+`TextFile.cpp` 맨 위의 세 원칙을 지킵니다. 고칠 때는 `TestKoreanSafety`가 통과해야 합니다.
+
+- 해석하지 못한 바이트는 `0xDC00 + 바이트` 글자로 들고 있다가 저장할 때 되돌립니다. 이런 글자는 그 파일에서 읽은 것만 되돌리고, 다른 파일로 복사하면 저장을 막습니다.
+- 영문만 있는 파일은 인코딩을 모르는 상태(`m_plain`)로 두고 저장하기 직전에 `ResolveEncoding`이 정합니다. 1.1.3까지는 BOM 없는 UTF-8로 저장해서, CP949 파일의 한글 주석을 복사하면 Visual Studio에서 깨졌습니다.
+- `Encode`는 만든 바이트를 다시 읽어 화면의 내용과 같은지 확인합니다. 다르면 원본을 건드리지 않습니다.
+
 ## 움직임
 
 - 움직임은 보이는 자리만 바꿉니다. `m_scroll` 같은 실제 값은 곧바로 새 값이 되고, `CSmoothScroll`이 옛 자리에서 새 자리로 따라오는 차이를 계산합니다.
