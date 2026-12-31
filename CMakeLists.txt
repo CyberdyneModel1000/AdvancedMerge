@@ -35,6 +35,7 @@ add_executable(AdvancedMerge WIN32
     src/view/FolderView.cpp
     src/view/Theme.cpp
     src/view/Ui.cpp
+    src/app/CrashLog.cpp
     src/app/Dialogs.cpp
     src/app/FilePage.cpp
     src/app/FolderPage.cpp
@@ -56,7 +57,7 @@ endif()
 if(MINGW)
     target_link_options(AdvancedMerge PRIVATE -municode)
 endif()
-target_link_libraries(AdvancedMerge PRIVATE core d2d1 dwrite comctl32 comdlg32 dwmapi imm32 mpr shell32 ole32 uuid)
+target_link_libraries(AdvancedMerge PRIVATE core d2d1 dwrite comctl32 comdlg32 dbghelp dwmapi imm32 mpr shell32 ole32 uuid)
 
 add_executable(CoreTest tests/CoreTest.cpp)
 target_link_libraries(CoreTest PRIVATE core)

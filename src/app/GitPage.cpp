@@ -404,8 +404,18 @@ static bool IsConflict(const GitFile& file)
 void CGitPage::FillFiles()
 {
     const Theme& theme = m_host.GetUi().GetTheme();
+    std::wstring selected;
 
+    // 새로 고쳐도 고른 파일이 풀리지 않도록 경로로 기억해 둔다
+    if (m_fileGrid.selected >= 0 && m_fileGrid.selected < static_cast<int>(m_files.size()))
+    {
+        selected = m_files[m_fileGrid.selected].path;
+    }
     m_files.clear();
+    if (m_commitGrid.selected > static_cast<int>(m_state.commits.size()))
+    {
+        m_commitGrid.selected = 0;
+    }
     if (IsWorking())
     {
         m_files = m_state.files;
@@ -461,6 +471,10 @@ void CGitPage::FillFiles()
             }
         }
         row.cells = { state, file.path };
+        if (file.path == selected)
+        {
+            m_fileGrid.selected = static_cast<int>(m_fileGrid.rows.size());
+        }
         m_fileGrid.rows.push_back(row);
     }
 }
@@ -714,8 +728,13 @@ bool CGitPage::OnMouseDown(float x, float y, int clicks, bool)
     {
         return false;
     }
+    // 줄 번호는 마지막으로 그린 화면의 것이다. 그 뒤에 새로 고쳐져 목록이 짧아졌을 수 있다.
     if (hit->command == CMD_GIT_BRANCH_ROW)
     {
+        if (hit->value >= static_cast<int>(m_state.branches.size()))
+        {
+            return true;
+        }
         m_branchGrid.selected = hit->value;
         if (clicks == 2)
         {
@@ -725,7 +744,7 @@ bool CGitPage::OnMouseDown(float x, float y, int clicks, bool)
     }
     if (hit->command == CMD_GIT_COMMIT_ROW)
     {
-        if (m_commitGrid.selected != hit->value)
+        if (m_commitGrid.selected != hit->value && hit->value <= static_cast<int>(m_state.commits.size()))
         {
             m_commitGrid.selected = hit->value;
             FillFiles();
@@ -734,6 +753,10 @@ bool CGitPage::OnMouseDown(float x, float y, int clicks, bool)
     }
     if (hit->command == CMD_GIT_FILE_ROW)
     {
+        if (hit->value >= static_cast<int>(m_files.size()))
+        {
+            return true;
+        }
         m_fileGrid.selected = hit->value;
         if (clicks == 2)
         {
@@ -838,6 +861,11 @@ const GitBranch* CGitPage::GetSelectedBranch() const
 
 void CGitPage::OpenFile(int row)
 {
+    if (row < 0 || row >= static_cast<int>(m_files.size()))
+    {
+        return;
+    }
+
     const GitFile file = m_files[row];
     std::wstring slashPath = file.path;
 
@@ -1046,12 +1074,14 @@ bool CGitPage::OnCommand(int command, int)
         break;
     case CMD_GIT_DISCARD:
     {
+        // 물어보는 동안 목록이 새로 고쳐질 수 있으므로 필요한 것을 먼저 읽어 둔다
+        bool isNew = m_files[m_fileGrid.selected].staged == L'?';
         std::wstring text = L"고친 내용을 버리고 마지막 커밋으로 되돌립니다. 되살릴 수 없습니다.\n" + path;
         if (MessageBoxW(m_host.GetWindow(), text.c_str(), L"AdvancedMerge", MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) != IDOK)
         {
             break;
         }
-        if (m_files[m_fileGrid.selected].staged == L'?')
+        if (isNew)
         {
             m_host.ShowError(L"아직 Git 이 관리하지 않는 새 파일입니다. 탐색기에서 직접 지워 주십시오.");
             break;

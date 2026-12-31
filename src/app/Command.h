@@ -79,6 +79,7 @@ enum CommandId
     // 도구
     CMD_SETTINGS,
     CMD_ABOUT,
+    CMD_CRASH_FOLDER,
 
     // 화면 부품
     CMD_MENU,

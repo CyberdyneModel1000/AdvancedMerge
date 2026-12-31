@@ -730,16 +730,28 @@ static void FindInLine(const std::wstring& line, const std::wstring& text, const
     ranges.clear();
     if (regex != nullptr)
     {
-        std::wsregex_iterator end;
-        for (std::wsregex_iterator it(line.begin(), line.end(), *regex); it != end; ++it)
+        if (line.size() > CDiffEngine::MAX_REGEX_LINE)
         {
-            TextRange range;
-            range.begin = static_cast<int>(it->position());
-            range.length = static_cast<int>(it->length());
-            if (range.length > 0)
+            return;
+        }
+        try
+        {
+            std::wsregex_iterator end;
+            for (std::wsregex_iterator it(line.begin(), line.end(), *regex); it != end; ++it)
             {
-                ranges.push_back(range);
+                TextRange range;
+                range.begin = static_cast<int>(it->position());
+                range.length = static_cast<int>(it->length());
+                if (range.length > 0)
+                {
+                    ranges.push_back(range);
+                }
             }
+        }
+        catch (const std::regex_error&)
+        {
+            // 맞춰 보는 데 너무 오래 걸리거나 스택이 모자란 줄이다. 찾지 못한 것으로 본다.
+            ranges.clear();
         }
         return;
     }
@@ -868,7 +880,14 @@ int CDocument::ReplaceAll(Side side, const std::wstring& text, const std::wstrin
         if (options.useRegex)
         {
             // $1 처럼 묶음을 다시 쓰는 표현이 통하도록 정규식 쪽에 맡긴다
-            changed = std::regex_replace(line.text, regex, to);
+            try
+            {
+                changed = std::regex_replace(line.text, regex, to);
+            }
+            catch (const std::regex_error&)
+            {
+                continue;
+            }
         }
         else
         {

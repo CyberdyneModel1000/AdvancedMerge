@@ -98,6 +98,9 @@ public:
     static RowKind GetPairKind(const std::wstring& left, const std::wstring& right, const DiffOptions& options);
 
     // 정규식으로 쓸 수 있는 글인지 확인한다
+    // 이보다 긴 줄에는 정규식을 쓰지 않는다
+    static const size_t MAX_REGEX_LINE = 4000;
+
     static bool IsValidPattern(const std::wstring& pattern);
 
     // 짝이 된 두 줄에서 단어 단위로 달라진 곳을 찾는다

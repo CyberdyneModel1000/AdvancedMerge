@@ -2,6 +2,9 @@
 
 #pragma once
 
+#include <memory>
+#include <thread>
+
 #include "Page.h"
 #include "../core/Document.h"
 #include "../view/CompareView.h"
@@ -95,5 +98,6 @@ private:
 
     // 뒤쪽 스레드에서 도는 비교. 없으면 비어 있다.
     std::shared_ptr<CompareJob> m_job;
+    std::thread m_thread;
     bool m_asking = false;
 };

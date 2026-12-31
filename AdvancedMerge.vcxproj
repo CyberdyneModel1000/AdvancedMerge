@@ -45,7 +45,7 @@
     <Link>
       <SubSystem>Windows</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalDependencies>d2d1.lib;dwrite.lib;comctl32.lib;comdlg32.lib;dwmapi.lib;imm32.lib;mpr.lib;shell32.lib;ole32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>d2d1.lib;dwrite.lib;comctl32.lib;comdlg32.lib;dbghelp.lib;dwmapi.lib;imm32.lib;mpr.lib;shell32.lib;ole32.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
@@ -77,6 +77,7 @@
     <ClCompile Include="src\app\MergePage.cpp" />
     <ClCompile Include="src\app\Recovery.cpp" />
     <ClCompile Include="src\view\Ui.cpp" />
+    <ClCompile Include="src\app\CrashLog.cpp" />
     <ClCompile Include="src\app\Dialogs.cpp" />
     <ClCompile Include="src\view\Canvas.cpp" />
     <ClCompile Include="src\view\CompareView.cpp" />
@@ -98,7 +99,9 @@
     <ClInclude Include="src\core\Process.h" />
     <ClInclude Include="src\core\GitSetup.h" />
     <ClInclude Include="src\core\Report.h" />
+    <ClInclude Include="src\app\CrashLog.h" />
     <ClInclude Include="src\app\FilePage.h" />
+    <ClInclude Include="src\app\Version.h" />
     <ClInclude Include="src\app\FolderPage.h" />
     <ClInclude Include="src\app\GitPage.h" />
     <ClInclude Include="src\app\GitShare.h" />

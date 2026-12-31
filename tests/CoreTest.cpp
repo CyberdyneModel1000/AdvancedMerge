@@ -661,6 +661,26 @@ static void TestOutdatedPosition()
     Check(document.GetFile(SIDE_LEFT).lines[0].text == L"x" && document.GetFile(SIDE_RIGHT).lines[0].text == L"abcd", "edit outdated");
 }
 
+// 정규식은 긴 줄에서 스택이 넘쳐 프로그램이 꺼진 적이 있다. 긴 줄은 건너뛰고 나머지는 평소처럼 해야 한다.
+static void TestLongLineRegex()
+{
+    CDocument document;
+    DiffOptions diff;
+    FindOptions find;
+    std::string longLine(300000, 'a');
+
+    diff.ignorePatterns.push_back(L"(a|b)*c");
+    document.SetOptions(diff);
+    document.OpenMemory(SIDE_LEFT, L"a", longLine + "\nabc 1\n");
+    document.OpenMemory(SIDE_RIGHT, L"b", longLine + "\nbac 1\n");
+    Check(document.GetDiffCount() == 0, "long line ignore");
+
+    find.useRegex = true;
+    Check(document.Find(L"(a|b)+", find).size() == 2, "long line find");
+    Check(document.ReplaceAll(SIDE_LEFT, L"(a|b)+", L"x", find) == 1, "long line replace");
+    Check(document.GetFile(SIDE_LEFT).lines[0].text.size() == longLine.size() && document.GetFile(SIDE_LEFT).lines[1].text == L"xc 1", "long line kept");
+}
+
 int main()
 {
     TestRoundTrip();
@@ -680,6 +700,7 @@ int main()
     TestWords();
     TestCopyAndUndo();
     TestLargeBlock();
+    TestLongLineRegex();
 
     if (g_failed > 0)
     {

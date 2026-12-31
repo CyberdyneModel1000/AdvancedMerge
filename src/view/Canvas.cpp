@@ -102,23 +102,47 @@ void CCanvas::Resize()
     m_target->Resize(D2D1::SizeU(rect.right, rect.bottom));
 }
 
+// 그릴 대상이 없으면 만든다. 절전에서 깨어나거나 원격 접속으로 바뀌면 장치가 사라져 다시 만들어야 한다.
+bool CCanvas::PrepareTarget()
+{
+    if (m_target.Get() != nullptr)
+    {
+        return true;
+    }
+
+    RECT rect = {};
+    GetClientRect(m_window, &rect);
+
+    D2D1_RENDER_TARGET_PROPERTIES common = D2D1::RenderTargetProperties();
+    D2D1_HWND_RENDER_TARGET_PROPERTIES target = D2D1::HwndRenderTargetProperties(m_window, D2D1::SizeU(rect.right, rect.bottom), D2D1_PRESENT_OPTIONS_IMMEDIATELY);
+
+    // 모니터가 다음 화면을 그릴 때까지 기다리지 않는다. 기다리면 그동안 키 입력이 밀린다.
+    common.dpiX = 96.0f * m_scale;
+    common.dpiY = 96.0f * m_scale;
+    if (FAILED(m_factory->CreateHwndRenderTarget(common, target, m_target.Put())))
+    {
+        return false;
+    }
+    ++m_deviceNumber;
+    return true;
+}
+
+// 붓과 빗금은 장치에 묶여 있어 함께 버린다
+void CCanvas::DropTarget()
+{
+    m_brushes.clear();
+    m_hatches.clear();
+    m_target.Reset();
+}
+
 bool CCanvas::Begin()
 {
-    if (m_target.Get() == nullptr)
+    // 붓을 하나도 만들 수 없는 상태라면 그리기를 시작하지 않는다
+    m_broken = false;
+    if (GetBrush(0x000000) == nullptr)
     {
-        RECT rect = {};
-        GetClientRect(m_window, &rect);
-
-        D2D1_RENDER_TARGET_PROPERTIES common = D2D1::RenderTargetProperties();
-        D2D1_HWND_RENDER_TARGET_PROPERTIES target = D2D1::HwndRenderTargetProperties(m_window, D2D1::SizeU(rect.right, rect.bottom), D2D1_PRESENT_OPTIONS_IMMEDIATELY);
-
-        // 모니터가 다음 화면을 그릴 때까지 기다리지 않는다. 기다리면 그동안 키 입력이 밀린다.
-        common.dpiX = 96.0f * m_scale;
-        common.dpiY = 96.0f * m_scale;
-        if (FAILED(m_factory->CreateHwndRenderTarget(common, target, m_target.Put())))
-        {
-            return false;
-        }
+        DropTarget();
+        return false;
     }
 
     m_target->BeginDraw();
@@ -130,12 +154,10 @@ bool CCanvas::End()
 {
     HRESULT result = m_target->EndDraw();
 
-    if (result == static_cast<HRESULT>(D2DERR_RECREATE_TARGET))
+    if (FAILED(result) || m_broken)
     {
-        // 원격 접속 전환이나 드라이버 갱신으로 장치가 사라진 경우. 붓도 장치에 묶여 있어 함께 버린다.
-        m_brushes.clear();
-        m_hatches.clear();
-        m_target.Reset();
+        // 원격 접속 전환이나 드라이버 갱신으로 장치가 사라진 경우가 대부분이다. 다른 실패도 새로 만드는 것이 가장 안전하다.
+        DropTarget();
         return false;
     }
     return true;
@@ -143,13 +165,31 @@ bool CCanvas::End()
 
 ID2D1SolidColorBrush* CCanvas::GetBrush(UINT32 color)
 {
-    ComRef<ID2D1SolidColorBrush>& brush = m_brushes[color];
-
-    if (brush.Get() == nullptr)
+    // 화면을 그리기 전에 커서 자리를 재느라 먼저 불리는 일이 있으므로 여기서도 장치를 확인한다
+    if (!PrepareTarget())
     {
-        m_target->CreateSolidColorBrush(D2D1::ColorF(color), brush.Put());
+        return nullptr;
+    }
+
+    ComRef<ID2D1SolidColorBrush>& brush = m_brushes[color];
+    if (brush.Get() == nullptr && FAILED(m_target->CreateSolidColorBrush(D2D1::ColorF(color), brush.Put())))
+    {
+        // 그리는 도중에 장치가 사라졌다. 빈 붓을 넘기면 Direct2D 안에서 멈추므로 전에 만든 아무 붓이나 준다.
+        // 이번 화면은 End 에서 버리고 새로 그린다.
+        m_brushes.erase(color);
+        m_broken = true;
+        if (m_brushes.empty())
+        {
+            return nullptr;
+        }
+        return m_brushes.begin()->second.Get();
     }
     return brush.Get();
+}
+
+int CCanvas::GetDeviceNumber() const
+{
+    return m_deviceNumber;
 }
 
 void CCanvas::FillRect(const D2D1_RECT_F& rect, UINT32 color)
@@ -235,7 +275,10 @@ void CCanvas::FillHatch(const D2D1_RECT_F& rect, UINT32 color)
         {
             return;
         }
-        tile->CreateSolidColorBrush(D2D1::ColorF(color), ink.Put());
+        if (FAILED(tile->CreateSolidColorBrush(D2D1::ColorF(color), ink.Put())))
+        {
+            return;
+        }
         tile->BeginDraw();
         tile->Clear(D2D1::ColorF(0, 0.0f));
         for (int i = -1; i <= 1; ++i)

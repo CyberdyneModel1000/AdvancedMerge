@@ -31,6 +31,12 @@ CFilePage::CFilePage(IHost& host) : CPage(host), m_view(host.GetCanvas(), m_docu
 
 CFilePage::~CFilePage()
 {
+    // 비교가 끝나기 전에 프로그램이 먼저 끝나면 스레드가 이미 사라진 것을 만지게 된다
+    if (m_thread.joinable())
+    {
+        m_thread.join();
+    }
+
     // 탭을 닫을 때는 저장할지 이미 물어보았으므로 복구할 것이 없다
     for (int side = SIDE_LEFT; side < SIDE_COUNT; ++side)
     {
@@ -383,10 +389,11 @@ void CFilePage::OnChar(wchar_t c)
     std::wstring text = L"\n";
     TextPos caret = m_view.GetCaret();
     const std::vector<TextLine>& lines = m_document.GetFile(m_view.GetFocusSide()).lines;
-    if (!lines.empty())
+    if (caret.line >= 0 && caret.line < static_cast<int>(lines.size()))
     {
         const std::wstring& line = lines[caret.line].text;
-        for (int i = 0; i < caret.column && (line[i] == L' ' || line[i] == L'\t'); ++i)
+        int count = std::min(caret.column, static_cast<int>(line.size()));
+        for (int i = 0; i < count && (line[i] == L' ' || line[i] == L'\t'); ++i)
         {
             text.push_back(line[i]);
         }
@@ -429,8 +436,13 @@ void CFilePage::StartCompare()
     {
         return;
     }
+    if (m_thread.joinable())
+    {
+        // 앞의 비교는 결과를 이미 받았으므로 바로 끝난다
+        m_thread.join();
+    }
     m_job = m_document.BeginCompare();
-    std::thread(RunCompareThread, m_job, m_host.GetWindow(), id).detach();
+    m_thread = std::thread(RunCompareThread, m_job, m_host.GetWindow(), id);
 }
 
 void CFilePage::RunCompareThread(std::shared_ptr<CompareJob> job, HWND window, int page)
@@ -518,8 +530,13 @@ void CFilePage::Paste()
     HANDLE data = GetClipboardData(CF_UNICODETEXT);
     if (data != nullptr)
     {
-        text = static_cast<const wchar_t*>(GlobalLock(data));
-        GlobalUnlock(data);
+        // 다른 프로그램이 넣은 것이라 잠그지 못하거나 끝에 널 글자가 없을 수 있다
+        const wchar_t* locked = static_cast<const wchar_t*>(GlobalLock(data));
+        if (locked != nullptr)
+        {
+            text.assign(locked, wcsnlen(locked, GlobalSize(data) / sizeof(wchar_t)));
+            GlobalUnlock(data);
+        }
     }
     CloseClipboard();
     if (!text.empty())

@@ -4,6 +4,7 @@
 
 #include <windows.h>
 
+#include <mutex>
 #include <thread>
 
 std::wstring Utf8ToWide(const std::string& text)
@@ -78,6 +79,11 @@ ProcessResult RunProcess(const std::wstring& program, const std::vector<std::wst
     HANDLE errorRead = nullptr;
     HANDLE errorWrite = nullptr;
 
+    // 두 스레드가 동시에 실행하면 자식이 남의 파이프까지 물려받아 상대가 끝날 때까지 닫히지 않는다.
+    // 파이프를 만들고 자식을 띄울 때까지는 한 번에 하나씩만 한다.
+    static std::mutex lock;
+    std::unique_lock<std::mutex> guard(lock);
+
     CreatePipe(&inRead, &inWrite, &security, 0);
     CreatePipe(&outRead, &outWrite, &security, 0);
     CreatePipe(&errorRead, &errorWrite, &security, 0);
@@ -110,6 +116,7 @@ ProcessResult RunProcess(const std::wstring& program, const std::vector<std::wst
     CloseHandle(inRead);
     CloseHandle(outWrite);
     CloseHandle(errorWrite);
+    guard.unlock();
     if (!started)
     {
         CloseHandle(inWrite);

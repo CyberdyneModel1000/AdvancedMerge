@@ -21,6 +21,9 @@
 #include <set>
 
 // 명령줄이나 다른 실행에서 넘어온 부탁
+// 우리 프로그램이 보낸 경로임을 알리는 표시
+const ULONG_PTR OPEN_MARK = 0x414D4F50;
+
 struct OpenRequest
 {
     std::wstring left;
@@ -48,6 +51,7 @@ public:
     void Open(const OpenRequest& request);
     void Recover();
     int Run();
+    void Rescue();
 
     static const wchar_t* GetClassName();
 
@@ -173,6 +177,8 @@ private:
     int AddPage(std::unique_ptr<CPage> page);
     void SelectPage(int index);
     bool ClosePage(int index);
+    void BuryPage(int index);
+    int FindPage(const CPage* page) const;
     void OpenPath(Side side, const std::wstring& path);
     void OpenGit(const std::wstring& folder);
     void ShowGit(const std::wstring& root);
@@ -195,6 +201,9 @@ private:
     CUi m_ui;
 
     std::vector<std::unique_ptr<CPage>> m_pages;
+
+    // 닫았지만 아직 지우지 않은 화면
+    std::vector<std::unique_ptr<CPage>> m_closedPages;
     int m_active = -1;
     int m_nextId = 1;
     int m_lastFolderId = 0;
@@ -232,7 +241,10 @@ private:
     float m_mouseX = 0.0f;
     float m_mouseY = 0.0f;
     int m_exitCode = 0;
+    int m_paintFailures = 0;
     std::wstring m_title;
     bool m_endWithTab = false;
-    OpenRequest m_request;
+
+    // 다른 실행에서 넘겨받아 아직 열지 않은 것
+    std::vector<OpenRequest> m_requests;
 };

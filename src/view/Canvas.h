@@ -126,7 +126,11 @@ public:
     void PushClip(const D2D1_RECT_F& rect);
     void PopClip();
 
+    // 그리는 중이 아닐 때 불러도 된다. 장치가 없으면 새로 만들고, 만들 수 없으면 nullptr 을 돌려준다.
     ID2D1SolidColorBrush* GetBrush(UINT32 color);
+
+    // 그래픽 장치를 새로 만들 때마다 달라지는 번호. 붓을 넣어 둔 글자 배치는 이 번호가 바뀌면 버려야 한다.
+    int GetDeviceNumber() const;
     float GetScale() const;
     D2D1_SIZE_F GetSize() const;
 
@@ -138,6 +142,8 @@ private:
         float width = 0.0f;
     };
 
+    bool PrepareTarget();
+    void DropTarget();
     void ChooseFonts();
     IDWriteTextFormat* GetFormat(FontKind font, float size, float lineHeight);
     const CachedText& GetText(const std::wstring& text, FontKind font, float size, float lineHeight);
@@ -150,6 +156,10 @@ private:
     ComRef<ID2D1HwndRenderTarget> m_target;
     std::unordered_map<UINT32, ComRef<ID2D1SolidColorBrush>> m_brushes;
     std::unordered_map<UINT32, ComRef<ID2D1BitmapBrush>> m_hatches;
+
+    // 이번 화면을 그리는 동안 붓을 만들지 못했다
+    bool m_broken = false;
+    int m_deviceNumber = 0;
 
     // 메뉴나 줄 번호처럼 거의 바뀌지 않는 글자를 매번 새로 배치하면 글자를 칠 때 버벅인다.
     // 만든 것을 두었다가 다시 쓰고, 너무 많아지면 한꺼번에 버린다.

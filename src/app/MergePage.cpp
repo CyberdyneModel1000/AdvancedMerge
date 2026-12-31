@@ -540,6 +540,14 @@ bool CMergePage::OnCommand(int command, int value)
         choice = CHOICE_BASE;
         break;
     case CMD_MERGE_EDIT:
+        break;
+    }
+    if (value < 0 || value >= static_cast<int>(m_merge.GetChunks().size()))
+    {
+        return false;
+    }
+    if (command == CMD_MERGE_EDIT)
+    {
         m_current = value;
         BeginEdit(value);
         return true;

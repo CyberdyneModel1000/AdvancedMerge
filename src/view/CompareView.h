@@ -173,6 +173,7 @@ private:
     void DrawMapTip();
 
     const CachedLine& GetCachedLine(Side side, int row);
+    void DropOldLines();
     CachedLine MakeLine(Side side, int row, float fontSize, float lineHeight);
 
     CCanvas& m_canvas;
@@ -198,6 +199,9 @@ private:
     std::vector<bool> m_inComment[SIDE_COUNT];
 
     std::unordered_map<int, CachedLine> m_cache[SIDE_COUNT];
+
+    // 위의 글자 배치를 만들 때 쓴 그래픽 장치
+    int m_deviceNumber = 0;
 
     // 아래 상세 줄에 보이는 현재 줄
     CachedLine m_detail[SIDE_COUNT];

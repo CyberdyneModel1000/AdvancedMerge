@@ -20,6 +20,7 @@
 //
 // 종료 코드는 두 파일이 같으면 0, 다르면 1 이다. 병합은 충돌 없이 저장했으면 0, 아니면 1 이다.
 
+#include "CrashLog.h"
 #include "MainWindow.h"
 #include "ShellMenu.h"
 #include "../core/Report.h"
@@ -71,6 +72,7 @@ static bool SendToRunning(const OpenRequest& request)
     text.push_back(L'\0');
     text += paths[1];
     text.push_back(L'\0');
+    data.dwData = OPEN_MARK;
     data.cbData = static_cast<DWORD>(text.size() * sizeof(wchar_t));
     data.lpData = &text[0];
 
@@ -103,6 +105,16 @@ static int MakeReport(const std::wstring& path, const OpenRequest& request)
     return static_cast<int>(document.GetDiffCount() > 0);
 }
 
+static CMainWindow* g_window = nullptr;
+
+static void RescueWindow()
+{
+    if (g_window != nullptr)
+    {
+        g_window->Rescue();
+    }
+}
+
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int show)
 {
     std::vector<std::wstring> arguments = GetArguments();
@@ -111,6 +123,14 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int show)
     OpenRequest request;
     bool wait = false;
     bool merge = false;
+
+    // 무엇보다 먼저 준비해야 시작하다가 나는 오류도 기록된다
+    StartCrashLog();
+    if (arguments.size() >= 2 && arguments[0] == L"--test-crash")
+    {
+        TestCrash(_wtoi(arguments[1].c_str()));
+        return 0;
+    }
 
     if (!arguments.empty() && arguments[0] == L"--register")
     {
@@ -211,10 +231,15 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int show)
     {
         return 1;
     }
+    g_window = &window;
+    SetRescue(RescueWindow);
     window.Open(request);
     if (!wait && !merge)
     {
         window.Recover();
     }
-    return window.Run();
+
+    int result = window.Run();
+    SetRescue(nullptr);
+    return result;
 }

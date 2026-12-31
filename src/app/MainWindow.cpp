@@ -2,6 +2,9 @@
 
 #include "MainWindow.h"
 
+#include "CrashLog.h"
+#include "Version.h"
+
 #include "GitShare.h"
 #include "Recovery.h"
 #include "SettingsWindow.h"
@@ -17,6 +20,7 @@
 #include <cmath>
 
 static const wchar_t CLASS_NAME[] = L"AdvancedMergeMain";
+static const int MAX_PAINT_FAILURES = 5;
 static const wchar_t APP_NAME[] = L"AdvancedMerge";
 
 static const float MENU_HEIGHT = 32.0f;
@@ -271,6 +275,15 @@ bool CMainWindow::Create(int show)
     return true;
 }
 
+// 오류로 꺼지기 직전에 불린다. 화면을 건드리지 않고 저장하지 않은 편집만 적는다.
+void CMainWindow::Rescue()
+{
+    for (const std::unique_ptr<CPage>& page : m_pages)
+    {
+        page->OnRest();
+    }
+}
+
 int CMainWindow::Run()
 {
     MSG message = {};
@@ -282,7 +295,11 @@ int CMainWindow::Run()
             TranslateMessage(&message);
             DispatchMessageW(&message);
         }
+
+        // 여기까지 돌아왔으면 메뉴도 질문 창도 모두 끝났으므로 닫은 화면을 만지는 코드가 없다
+        m_closedPages.clear();
     }
+    m_closedPages.clear();
     DestroyAcceleratorTable(m_accelerators);
     return static_cast<int>(message.wParam);
 }
@@ -383,7 +400,11 @@ LRESULT CMainWindow::OnMessage(UINT message, WPARAM wp, LPARAM lp)
     case WM_COMMAND:
         if (lp == 0)
         {
-            OnCommand(LOWORD(wp), 0);
+            // 질문 창이 떠 있는 동안 들어온 명령은 버린다. 그 창을 띄운 화면이 닫히면 돌아갈 곳이 없어진다.
+            if (IsWindowEnabled(m_window))
+            {
+                OnCommand(LOWORD(wp), 0);
+            }
         }
         else if (HIWORD(wp) == EN_CHANGE && reinterpret_cast<HWND>(lp) == m_edits[EDIT_FIND])
         {
@@ -500,12 +521,16 @@ LRESULT CMainWindow::OnMessage(UINT message, WPARAM wp, LPARAM lp)
         {
             clicks = 2;
         }
+        // 화면의 단추와 목록은 마지막으로 그린 것을 기준으로 찾는다. 바뀐 내용이 아직 그려지지 않았으면 먼저 그린다.
+        AddCrashNote(NOTE_MOUSE, clicks);
+        UpdateWindow(m_window);
         OnMouseDown(x, y, clicks, (wp & MK_SHIFT) != 0);
         return 0;
     }
 
     case WM_MBUTTONDOWN:
     {
+        UpdateWindow(m_window);
         // 탭을 휠 단추로 누르면 닫는다
         const UiHit* hit = m_ui.Find(x, y);
         if (hit != nullptr && (hit->command == CMD_TAB || hit->command == CMD_TAB_CLOSE))
@@ -520,6 +545,8 @@ LRESULT CMainWindow::OnMessage(UINT message, WPARAM wp, LPARAM lp)
         return 0;
 
     case WM_RBUTTONUP:
+        AddCrashNote(NOTE_MOUSE, 3);
+        UpdateWindow(m_window);
         SetFocus(m_window);
         if (page != nullptr && IsInside(m_pageRect, x, y))
         {
@@ -601,43 +628,82 @@ LRESULT CMainWindow::OnMessage(UINT message, WPARAM wp, LPARAM lp)
         return 0;
 
     case WM_PAGE_RESULT:
+        // 결과를 받은 화면이 오류 창을 띄우는 동안 탭이 늘거나 줄 수 있다. 목록을 돌면서 부르지 않고 찾은 뒤에 부른다.
+        AddCrashNote(NOTE_RESULT, static_cast<int>(wp));
+        page = nullptr;
         for (const std::unique_ptr<CPage>& item : m_pages)
         {
             if (item->id == static_cast<int>(wp))
             {
-                item->OnResult();
+                page = item.get();
             }
+        }
+        if (page != nullptr)
+        {
+            page->OnResult();
         }
         return 0;
 
     case WM_COPYDATA:
     {
         // 다른 실행에서 넘긴 경로. 널 글자로 나뉘어 있다. 보낸 쪽을 붙잡지 않도록 여는 일은 뒤로 미룬다.
+        // 우리 프로그램이 아닌 곳에서도 올 수 있으므로 표시와 크기를 확인한다.
         const COPYDATASTRUCT* data = reinterpret_cast<const COPYDATASTRUCT*>(lp);
+        if (data == nullptr || data->dwData != OPEN_MARK || data->lpData == nullptr)
+        {
+            return FALSE;
+        }
         std::wstring text(static_cast<const wchar_t*>(data->lpData), data->cbData / sizeof(wchar_t));
         size_t split = text.find(L'\0');
         if (split == std::wstring::npos)
         {
             return FALSE;
         }
-        m_request = OpenRequest();
-        m_request.left = text.substr(0, split);
-        m_request.right = text.substr(split + 1);
-        m_request.right.resize(wcslen(m_request.right.c_str()));
+        OpenRequest request;
+        request.left = text.substr(0, split);
+        request.right = text.substr(split + 1);
+        request.right.resize(wcslen(request.right.c_str()));
+        m_requests.push_back(request);
         PostMessageW(m_window, WM_OPEN_REQUEST, 0, 0);
         return TRUE;
     }
 
+    case WM_ENABLE:
+        // 질문 창이 닫혔다. 그동안 미뤄 둔 것을 연다.
+        if (wp != FALSE && !m_requests.empty())
+        {
+            PostMessageW(m_window, WM_OPEN_REQUEST, 0, 0);
+        }
+        break;
+
     case WM_OPEN_REQUEST:
+        // 질문 창이 떠 있는 동안 탭이 바뀌면 그 창을 띄운 쪽이 엉뚱한 탭을 만지게 된다. 창이 닫힐 때까지 미룬다.
+        if (m_requests.empty() || !IsWindowEnabled(m_window))
+        {
+            return 0;
+        }
         if (IsIconic(m_window))
         {
             ShowWindow(m_window, SW_RESTORE);
         }
         SetForegroundWindow(m_window);
-        Open(m_request);
+        {
+            OpenRequest request = m_requests.front();
+            m_requests.erase(m_requests.begin());
+            Open(request);
+        }
+        if (!m_requests.empty())
+        {
+            PostMessageW(m_window, WM_OPEN_REQUEST, 0, 0);
+        }
         return 0;
 
     case WM_CLOSE:
+        // 질문 창이 떠 있는데 작업 표시줄에서 닫으면 창을 띄운 화면이 그 창보다 먼저 사라진다
+        if (!IsWindowEnabled(m_window))
+        {
+            return 0;
+        }
         OnClose();
         return 0;
 
@@ -777,6 +843,7 @@ void CMainWindow::SelectPage(int index)
         old->OnDeactivate();
     }
     m_active = std::clamp(index, -1, static_cast<int>(m_pages.size()) - 1);
+    AddCrashNote(NOTE_PAGE, m_active);
     if (GetPage() != nullptr && dynamic_cast<CFolderPage*>(GetPage()) != nullptr)
     {
         m_lastFolderId = GetPage()->id;
@@ -800,6 +867,27 @@ void CMainWindow::SelectPage(int index)
     PostMessageW(m_window, WM_CHECK_DISK, 0, 0);
 }
 
+int CMainWindow::FindPage(const CPage* page) const
+{
+    for (size_t i = 0; i < m_pages.size(); ++i)
+    {
+        if (m_pages[i].get() == page)
+        {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+// 목록에서 빼되 바로 지우지는 않는다. 그 화면이 띄운 메뉴나 질문 창에서 아직 돌아오지 않았을 수 있고,
+// 그때 지우면 돌아온 코드가 없어진 화면을 만지다가 프로그램이 꺼진다. 실제로 지우는 곳은 Run 이다.
+void CMainWindow::BuryPage(int index)
+{
+    m_pages[index]->OnDeactivate();
+    m_closedPages.push_back(std::move(m_pages[index]));
+    m_pages.erase(m_pages.begin() + index);
+}
+
 bool CMainWindow::ClosePage(int index)
 {
     if (index < 0 || index >= static_cast<int>(m_pages.size()))
@@ -814,9 +902,18 @@ bool CMainWindow::ClosePage(int index)
             SelectPage(index);
         }
     }
-    if (!m_pages[index]->CanClose())
+
+    CPage* page = m_pages[index].get();
+    if (!page->CanClose())
     {
         return false;
+    }
+
+    // 저장할지 묻는 동안 탭이 늘거나 줄었을 수 있으므로 번호를 다시 찾는다
+    index = FindPage(page);
+    if (index < 0)
+    {
+        return true;
     }
 
     // 버전 관리 도구가 결과를 알 수 있도록 마지막으로 닫은 화면의 결과를 종료 코드로 남긴다
@@ -833,8 +930,7 @@ bool CMainWindow::ClosePage(int index)
     {
         --next;
     }
-    m_pages[index]->OnDeactivate();
-    m_pages.erase(m_pages.begin() + index);
+    BuryPage(index);
     m_active = -1;
     if (m_endWithTab && m_pages.empty())
     {
@@ -852,11 +948,12 @@ void CMainWindow::OnClose()
 {
     for (int i = 0; i < static_cast<int>(m_pages.size()); ++i)
     {
-        if (m_pages[i]->IsModified())
+        CPage* page = m_pages[i].get();
+        if (page->IsModified())
         {
             SelectPage(i);
         }
-        if (!m_pages[i]->CanClose())
+        if (!page->CanClose())
         {
             return;
         }
@@ -881,7 +978,10 @@ void CMainWindow::OnClose()
         m_exitCode = static_cast<int>(!merge->IsResolved());
     }
     m_active = -1;
-    m_pages.clear();
+    while (!m_pages.empty())
+    {
+        BuryPage(static_cast<int>(m_pages.size()) - 1);
+    }
     DestroyWindow(m_window);
 }
 
@@ -1519,12 +1619,14 @@ void CMainWindow::OnPaint()
         {
             m_ui.Tooltip();
         }
-        if (!m_canvas.End())
+        if (m_canvas.End())
         {
-            for (const std::unique_ptr<CPage>& page : m_pages)
-            {
-                page->OnSettings();
-            }
+            m_paintFailures = 0;
+        }
+        else if (m_paintFailures < MAX_PAINT_FAILURES)
+        {
+            // 계속 실패하면 쉬지 않고 다시 그리느라 컴퓨터가 느려진다. 몇 번만 바로 다시 하고 그 뒤에는 다음 갱신을 기다린다.
+            ++m_paintFailures;
             Redraw();
         }
     }
@@ -2312,6 +2414,12 @@ void CMainWindow::OnWheel(float x, float y, float notches, bool sideways, bool c
 
 void CMainWindow::OnKeyDown(WPARAM key)
 {
+    // 누른 글자가 기록에 남지 않도록 방향키 같은 특수키만 적는다
+    if (key < '0')
+    {
+        AddCrashNote(NOTE_KEY, static_cast<int>(key));
+    }
+
     CPage* page = GetPage();
     bool control = GetKeyState(VK_CONTROL) < 0;
     bool shift = GetKeyState(VK_SHIFT) < 0;
@@ -2477,6 +2585,7 @@ HMENU CMainWindow::BuildMenu(MenuId id) const
     case MENU_TOOL:
         AddMenuItem(menu, CMD_SETTINGS, L"설정...");
         AddMenuItem(menu, CMD_NONE, nullptr);
+        AddMenuItem(menu, CMD_CRASH_FOLDER, L"오류 기록 폴더 열기");
         AddMenuItem(menu, CMD_ABOUT, L"AdvancedMerge 정보");
         break;
     default:
@@ -2686,6 +2795,7 @@ bool CMainWindow::IsEnabled(int command) const
     case CMD_EXIT:
     case CMD_LOCK:
     case CMD_SETTINGS:
+    case CMD_CRASH_FOLDER:
     case CMD_ABOUT:
     case CMD_VIEW_ALL:
     case CMD_VIEW_DIFF:
@@ -2825,7 +2935,7 @@ void CMainWindow::OnHit(const UiHit& hit)
     case CMD_SIDE_ITEM:
     {
         CFolderPage* folder = GetFolderPage();
-        if (folder == nullptr || hit.value >= static_cast<int>(folder->GetEntries().size()))
+        if (folder == nullptr || hit.value < 0 || hit.value >= static_cast<int>(folder->GetEntries().size()))
         {
             return;
         }
@@ -2867,6 +2977,7 @@ void CMainWindow::OnCommand(int command, int value)
     {
         return;
     }
+    AddCrashNote(NOTE_COMMAND, command);
     if (command >= CMD_RECENT_FIRST && command < CMD_RECENT_FIRST + static_cast<int>(m_settings.recent.size()))
     {
         RecentItem item = m_settings.recent[command - CMD_RECENT_FIRST];
@@ -2970,10 +3081,11 @@ void CMainWindow::OnCommand(int command, int value)
         int active = m_active;
         for (int i = 0; i < static_cast<int>(m_pages.size()); ++i)
         {
-            if (m_pages[i]->IsModified())
+            CPage* page = m_pages[i].get();
+            if (page->IsModified())
             {
                 SelectPage(i);
-                m_pages[i]->OnCommand(CMD_SAVE, 0);
+                page->OnCommand(CMD_SAVE, 0);
             }
         }
         SelectPage(active);
@@ -3098,8 +3210,12 @@ void CMainWindow::OnCommand(int command, int value)
             SaveSettings(m_settings);
         }
         return;
+    case CMD_CRASH_FOLDER:
+        CreateDirectoryW(GetCrashFolder().c_str(), nullptr);
+        ShellExecuteW(m_window, L"open", GetCrashFolder().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        return;
     case CMD_ABOUT:
-        MessageBoxW(m_window, L"AdvancedMerge 1.1.0\n코드 비교와 병합 프로그램", APP_NAME, MB_ICONINFORMATION);
+        MessageBoxW(m_window, L"AdvancedMerge " APP_VERSION_TEXT L"\n코드 비교와 병합 프로그램", APP_NAME, MB_ICONINFORMATION);
         return;
     default:
         if (GetPage() != nullptr)

@@ -1689,10 +1689,23 @@ void CCompareView::DrawSelection(Side side, int row, int line, const D2D1_RECT_F
     }
 }
 
+// 글자 배치에는 색을 칠할 붓이 들어 있고 붓은 그래픽 장치에 묶여 있다. 장치가 바뀌었으면 모두 버린다.
+void CCompareView::DropOldLines()
+{
+    // 장치가 사라진 상태면 여기서 먼저 만들게 한다. 줄을 만드는 도중에 바뀌면 방금 만든 것까지 버리게 된다.
+    m_canvas.GetBrush(m_settings.GetTheme().text);
+    if (m_deviceNumber != m_canvas.GetDeviceNumber())
+    {
+        m_deviceNumber = m_canvas.GetDeviceNumber();
+        ClearCache();
+    }
+}
+
 const CCompareView::CachedLine& CCompareView::GetCachedLine(Side side, int row)
 {
     std::unordered_map<int, CachedLine>& cache = m_cache[side];
 
+    DropOldLines();
     auto found = cache.find(row);
     if (found != cache.end())
     {
@@ -2141,6 +2154,7 @@ void CCompareView::DrawDetail()
             continue;
         }
 
+        DropOldLines();
         if (m_detailRow != m_currentRow || m_detailRevision != m_revision)
         {
             m_detail[SIDE_LEFT] = MakeLine(SIDE_LEFT, m_currentRow, m_settings.GetFontSize() + 1.0f, LINE);

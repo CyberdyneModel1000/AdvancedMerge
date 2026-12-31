@@ -225,6 +225,23 @@ void CDiffEngine::FindMoves(std::vector<DiffRow>& rows) const
     }
 }
 
+// 정규식은 글자마다 함수를 겹쳐 부르며 맞춰 보므로 긴 줄에서는 스택이 넘쳐 프로그램이 꺼진다.
+// Visual Studio 의 정규식은 넘치기 전에 예외를 던진다. 그런 줄은 정규식을 쓰지 않은 것으로 본다.
+static void RemovePattern(std::wstring& line, const std::wregex& pattern)
+{
+    if (line.size() > CDiffEngine::MAX_REGEX_LINE)
+    {
+        return;
+    }
+    try
+    {
+        line = std::regex_replace(line, pattern, L"");
+    }
+    catch (const std::regex_error&)
+    {
+    }
+}
+
 bool CDiffEngine::IsValidPattern(const std::wstring& pattern)
 {
     try
@@ -323,7 +340,7 @@ std::vector<std::wstring> CDiffEngine::MakeKeys(const std::vector<std::wstring>&
         }
         for (const std::wregex& pattern : patterns)
         {
-            key = std::regex_replace(key, pattern, L"");
+            RemovePattern(key, pattern);
         }
         for (const RenamePair& rename : options.renames)
         {
