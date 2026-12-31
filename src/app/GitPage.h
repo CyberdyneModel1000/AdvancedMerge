@@ -98,6 +98,7 @@ private:
     void FillGrids();
     void FillFiles();
     void OpenFile(int row);
+    void OpenVersions(const std::wstring& name, const std::string& older, const std::string& newer);
     void OpenConflict(const GitFile& file);
     void Commit();
     const GitBranch* GetSelectedBranch() const;

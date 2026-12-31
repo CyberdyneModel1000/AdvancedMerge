@@ -98,7 +98,7 @@ static int MakeReport(const std::wstring& path, const OpenRequest& request)
     {
         return 3;
     }
-    if (!SaveFileReport(document, path))
+    if (!SaveFileReport(document, path, settings.newLeft))
     {
         return 3;
     }

@@ -405,7 +405,7 @@ bool CFolderPage::OnCommand(int command, int)
     case CMD_REPORT:
     {
         std::wstring path = AskSaveFile(m_host.GetWindow(), L"폴더 비교 보고서.html", L"HTML 파일\0*.html\0");
-        if (!path.empty() && !SaveFolderReport(m_roots[SIDE_LEFT], m_roots[SIDE_RIGHT], m_compare.GetEntries(), path))
+        if (!path.empty() && !SaveFolderReport(m_roots[SIDE_LEFT], m_roots[SIDE_RIGHT], m_compare.GetEntries(), path, m_host.GetSettings().newLeft))
         {
             m_host.ShowError(L"보고서를 저장하지 못했습니다.\n" + path);
         }

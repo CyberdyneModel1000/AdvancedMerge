@@ -57,6 +57,9 @@ struct Settings
     // 저장할 때 덮어쓰기 전의 파일을 %APPDATA%\AdvancedMerge\backup 에 남길지
     bool makeBackup = true;
 
+    // 왼쪽을 최신본으로 볼지. 비교 결과는 그대로 두고 추가와 삭제의 기호, 이름, 색만 서로 바꿔 보여 준다.
+    bool newLeft = false;
+
     // 위치 막대에 코드 모양을 함께 그릴지
     bool codeMap = false;
 
@@ -76,6 +79,9 @@ struct Settings
     bool maximized = false;
 
     const Theme& GetTheme() const;
+
+    // 비교 엔진은 언제나 왼쪽을 옛것으로 보고 추가와 삭제를 정한다. 화면에 보일 때는 이 함수를 거친다.
+    RowKind GetShownKind(RowKind kind) const;
 
     // 테마의 글자 크기와 줄 높이에 확대 비율을 곱한 값
     float GetFontSize() const;

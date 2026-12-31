@@ -450,14 +450,20 @@ UINT32 CFolderView::GetStateColor(FolderState state, bool line) const
 {
     const Theme& theme = m_settings.GetTheme();
     DiffColor color = DIFF_COLOR_MODIFIED;
+    DiffColor leftOnly = DIFF_COLOR_REMOVED;
+    DiffColor rightOnly = DIFF_COLOR_ADDED;
 
+    if (m_settings.newLeft)
+    {
+        std::swap(leftOnly, rightOnly);
+    }
     if (state == FOLDER_LEFT_ONLY)
     {
-        color = DIFF_COLOR_REMOVED;
+        color = leftOnly;
     }
     if (state == FOLDER_RIGHT_ONLY)
     {
-        color = DIFF_COLOR_ADDED;
+        color = rightOnly;
     }
     if (line)
     {
@@ -586,6 +592,12 @@ void CFolderView::DrawEntry(const FolderEntry& entry, float top, bool selected)
         m_canvas.DrawText(entry.name, D2D1::RectF(nameBegin + INDENT, top, nameEnd, bottom), FONT_UI, m_settings.GetFontSize(), TEXT_LEFT, color);
     }
 
+    const wchar_t* leftOnly = L"-";
+    const wchar_t* rightOnly = L"+";
+    if (m_settings.newLeft)
+    {
+        std::swap(leftOnly, rightOnly);
+    }
     switch (entry.state)
     {
     case FOLDER_SAME:
@@ -595,10 +607,10 @@ void CFolderView::DrawEntry(const FolderEntry& entry, float top, bool selected)
         symbol = L"\x2260";
         break;
     case FOLDER_LEFT_ONLY:
-        symbol = L"-";
+        symbol = leftOnly;
         break;
     case FOLDER_RIGHT_ONLY:
-        symbol = L"+";
+        symbol = rightOnly;
         break;
     case FOLDER_ERROR:
         symbol = L"!";

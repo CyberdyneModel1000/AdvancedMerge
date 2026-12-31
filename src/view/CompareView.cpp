@@ -1659,7 +1659,7 @@ void CCompareView::DrawItem(Side side, int index, const D2D1_RECT_F& pane, float
     {
         if (row.kind != ROW_SAME)
         {
-            DiffColor color = GetDiffColor(row.kind);
+            DiffColor color = GetDiffColor(m_settings.GetShownKind(row.kind));
             if (row.moved >= 0)
             {
                 color = DIFF_COLOR_MOVED;
@@ -1679,7 +1679,7 @@ void CCompareView::DrawItem(Side side, int index, const D2D1_RECT_F& pane, float
         D2D1_RECT_F text = D2D1::RectF(rect.left + GetNumberWidth() + GetSymbolWidth() - 4.0f, rect.top, rect.right, rect.bottom);
 
         m_canvas.DrawText(std::to_wstring(line + 1), number, FONT_CODE, m_settings.GetFontSize() * 0.85f, TEXT_RIGHT, theme.lineNumber);
-        std::wstring mark = symbols[row.kind];
+        std::wstring mark = symbols[m_settings.GetShownKind(row.kind)];
         if (row.moved >= 0)
         {
             mark = L"\x2195";
@@ -1697,7 +1697,7 @@ void CCompareView::DrawItem(Side side, int index, const D2D1_RECT_F& pane, float
         for (const D2D1_RECT_F& word : cached.words)
         {
             D2D1_RECT_F mark = D2D1::RectF(text.left + word.left - m_sideScroll, rect.top + 1.0f, text.left + word.right - m_sideScroll, rect.bottom - 1.0f);
-            m_canvas.FillRound(mark, 2.0f, theme.wordColor[GetDiffColor(row.kind)]);
+            m_canvas.FillRound(mark, 2.0f, theme.wordColor[GetDiffColor(m_settings.GetShownKind(row.kind))]);
         }
         if (cached.layout.Get() != nullptr)
         {
@@ -1935,7 +1935,7 @@ void CCompareView::DrawMiddle()
         }
         else
         {
-            DiffColor color = GetDiffColor(hunks[i].kind);
+            DiffColor color = GetDiffColor(m_settings.GetShownKind(hunks[i].kind));
             UINT32 fill = theme.lineColor[color];
             if (theme.outline)
             {
@@ -2029,7 +2029,7 @@ void CCompareView::DrawMap()
             int to = std::max(from + static_cast<int>(MIN_MARK), static_cast<int>(std::ceil(hunk.rowEnd / rowCount * height)));
             for (int k = from; k < to && k < pixels; ++k)
             {
-                colors[k] = GetDiffColor(hunk.kind);
+                colors[k] = GetDiffColor(m_settings.GetShownKind(hunk.kind));
             }
         }
     }
@@ -2290,7 +2290,7 @@ void CCompareView::DrawDetail()
         m_canvas.PushClip(D2D1::RectF(left, top, detail.right, top + LINE));
         for (const D2D1_RECT_F& word : line.words)
         {
-            m_canvas.FillRound(D2D1::RectF(left + word.left - m_sideScroll, top + 2.0f, left + word.right - m_sideScroll, top + LINE - 2.0f), 2.0f, theme.wordColor[GetDiffColor(rows[m_currentRow].kind)]);
+            m_canvas.FillRound(D2D1::RectF(left + word.left - m_sideScroll, top + 2.0f, left + word.right - m_sideScroll, top + LINE - 2.0f), 2.0f, theme.wordColor[GetDiffColor(m_settings.GetShownKind(rows[m_currentRow].kind))]);
         }
         if (line.layout.Get() != nullptr)
         {

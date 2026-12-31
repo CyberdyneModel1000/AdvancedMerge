@@ -239,6 +239,7 @@ void CSettingsWindow::DrawViewPage(float x, float y)
     DrawStyleCard(D2D1::RectF(x, y + 30.0f, x + 170.0f, y + 116.0f), STYLE_NORMAL, L"일반");
     DrawStyleCard(D2D1::RectF(x + 182.0f, y + 30.0f, x + 352.0f, y + 116.0f), STYLE_RIBBON, L"연결 띠");
     m_ui.CheckBox(x + 376.0f, y + 34.0f, L"코드 축소 보기", m_settings.codeMap, CMD_SET_CODE_MAP, 0);
+    m_ui.CheckBox(x + 376.0f, y + 64.0f, L"왼쪽이 최신본", m_settings.newLeft, CMD_SET_NEW_LEFT, 0);
 
     m_ui.Label(L"테마", x, y + 136.0f, theme.text, 14.0f);
     for (int i = 0; i < static_cast<int>(m_settings.themes.size()); ++i)
@@ -533,11 +534,18 @@ void CSettingsWindow::RegisterGitTool()
     exe.resize(GetModuleFileNameW(nullptr, &exe[0], static_cast<DWORD>(exe.size())));
     std::replace(exe.begin(), exe.end(), L'\\', L'/');
 
+    // Git 은 옛것과 새것의 순서로 넘겨준다. 왼쪽을 최신본으로 쓰면 순서를 바꿔 등록한다.
+    std::wstring files = L"\"$LOCAL\" \"$REMOTE\"";
+    if (m_settings.newLeft)
+    {
+        files = L"\"$REMOTE\" \"$LOCAL\"";
+    }
+
     const std::wstring entries[][2] =
     {
         { L"diff.tool", L"advancedmerge" },
         { L"difftool.prompt", L"false" },
-        { L"difftool.advancedmerge.cmd", L"\"" + exe + L"\" --wait \"$LOCAL\" \"$REMOTE\"" },
+        { L"difftool.advancedmerge.cmd", L"\"" + exe + L"\" --wait " + files },
         { L"merge.tool", L"advancedmerge" },
         { L"mergetool.advancedmerge.cmd", L"\"" + exe + L"\" --merge \"$LOCAL\" \"$BASE\" \"$REMOTE\" --output \"$MERGED\"" },
         { L"mergetool.advancedmerge.trustExitCode", L"true" }
@@ -651,6 +659,10 @@ void CSettingsWindow::OnCommand(int command, int value, const D2D1_RECT_F& rect)
         break;
     case CMD_SET_CODE_MAP:
         m_settings.codeMap = !m_settings.codeMap;
+        Preview();
+        break;
+    case CMD_SET_NEW_LEFT:
+        m_settings.newLeft = !m_settings.newLeft;
         Preview();
         break;
     case CMD_SET_COLOR_EXPORT:

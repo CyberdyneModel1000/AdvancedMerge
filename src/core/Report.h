@@ -6,5 +6,5 @@
 #include "FolderCompare.h"
 
 // 차이가 있는 곳과 그 앞뒤 몇 줄만 담는다
-bool SaveFileReport(const CDocument& document, const std::wstring& path);
-bool SaveFolderReport(const std::wstring& left, const std::wstring& right, const std::vector<FolderEntry>& entries, const std::wstring& path);
+bool SaveFileReport(const CDocument& document, const std::wstring& path, bool newLeft);
+bool SaveFolderReport(const std::wstring& left, const std::wstring& right, const std::vector<FolderEntry>& entries, const std::wstring& path, bool newLeft);

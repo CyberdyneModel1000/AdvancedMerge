@@ -1430,7 +1430,8 @@ void CMainWindow::FillDiffGrid()
     {
         GridRow row;
         const DiffRow& first = document.GetRows()[hunk.rowBegin];
-        std::wstring kind = names[hunk.kind];
+        RowKind shown = m_settings.GetShownKind(hunk.kind);
+        std::wstring kind = names[shown];
         std::wstring numbers[SIDE_COUNT];
         std::wstring text;
 
@@ -1447,7 +1448,7 @@ void CMainWindow::FillDiffGrid()
                 numbers[side] += L"-" + std::to_wstring(hunk.lineEnd[side]);
             }
         }
-        row.mark = theme.wordColor[colors[hunk.kind]];
+        row.mark = theme.wordColor[colors[shown]];
         if (first.moved >= 0)
         {
             kind = L"이동";
@@ -1971,12 +1972,18 @@ void CMainWindow::DrawFolderTree(const D2D1_RECT_F& rect)
             // 상태를 글자 하나로 줄여 오른쪽 끝에 적는다
             mark = L"M";
             markColor = 0xC39A2B;
-            if (entry.state == FOLDER_LEFT_ONLY)
+            FolderState oldOnly = FOLDER_LEFT_ONLY;
+            FolderState newOnly = FOLDER_RIGHT_ONLY;
+            if (m_settings.newLeft)
+            {
+                std::swap(oldOnly, newOnly);
+            }
+            if (entry.state == oldOnly)
             {
                 mark = L"-";
                 markColor = 0xD16D4A;
             }
-            if (entry.state == FOLDER_RIGHT_ONLY)
+            if (entry.state == newOnly)
             {
                 mark = L"+";
                 markColor = theme.accent;

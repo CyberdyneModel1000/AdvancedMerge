@@ -53,12 +53,19 @@ static bool WriteReport(const std::wstring& path, const std::string& html)
     return written == html.size();
 }
 
-static std::string MakeCell(const CDocument& document, const DiffRow& row, Side side, const std::vector<TextRange>& ranges)
+static std::string MakeCell(const CDocument& document, const DiffRow& row, Side side, const std::vector<TextRange>& ranges, bool newLeft)
 {
-    static const char* const classes[] = { "", "m", "a", "d", "i" };
+    // 순서는 RowKind 와 같다. 왼쪽이 최신본이면 추가와 삭제의 색을 바꾼다.
+    static const char* const rightNew[] = { "", "m", "a", "d", "i" };
+    static const char* const leftNew[] = { "", "m", "d", "a", "i" };
+    const char* const* classes = rightNew;
     int line = row.line[side];
     std::string html;
 
+    if (newLeft)
+    {
+        classes = leftNew;
+    }
     if (line < 0)
     {
         return "<td class=n></td><td></td>";
@@ -75,7 +82,7 @@ static std::string MakeCell(const CDocument& document, const DiffRow& row, Side 
     return html + Escape(text.substr(from)) + "</td>";
 }
 
-bool SaveFileReport(const CDocument& document, const std::wstring& path)
+bool SaveFileReport(const CDocument& document, const std::wstring& path, bool newLeft)
 {
     const std::vector<DiffRow>& rows = document.GetRows();
     std::string html = "<!DOCTYPE html><meta charset=utf-8><title>비교 보고서</title>" + std::string(STYLE);
@@ -101,18 +108,24 @@ bool SaveFileReport(const CDocument& document, const std::wstring& path)
             {
                 CDiffEngine::CompareWords(document.GetFile(SIDE_LEFT).lines[row.line[SIDE_LEFT]].text, document.GetFile(SIDE_RIGHT).lines[row.line[SIDE_RIGHT]].text, ranges[SIDE_LEFT], ranges[SIDE_RIGHT]);
             }
-            html += "<tr>" + MakeCell(document, row, SIDE_LEFT, ranges[SIDE_LEFT]) + MakeCell(document, row, SIDE_RIGHT, ranges[SIDE_RIGHT]) + "</tr>\n";
+            html += "<tr>" + MakeCell(document, row, SIDE_LEFT, ranges[SIDE_LEFT], newLeft) + MakeCell(document, row, SIDE_RIGHT, ranges[SIDE_RIGHT], newLeft) + "</tr>\n";
         }
         shown = std::max(shown, end);
     }
     return WriteReport(path, html + "</table>");
 }
 
-bool SaveFolderReport(const std::wstring& left, const std::wstring& right, const std::vector<FolderEntry>& entries, const std::wstring& path)
+bool SaveFolderReport(const std::wstring& left, const std::wstring& right, const std::vector<FolderEntry>& entries, const std::wstring& path, bool newLeft)
 {
     std::string html = "<!DOCTYPE html><meta charset=utf-8><title>폴더 비교 보고서</title>" + std::string(STYLE);
 
     html += "<p>왼쪽 " + Escape(left) + "<br>오른쪽 " + Escape(right) + "</p><table class=f><tr><th>파일<th>결과<th>왼쪽 크기<th>오른쪽 크기</tr>";
+    std::string leftColor = "d";
+    std::string rightColor = "a";
+    if (newLeft)
+    {
+        std::swap(leftColor, rightColor);
+    }
     for (const FolderEntry& entry : entries)
     {
         std::string state;
@@ -126,11 +139,11 @@ bool SaveFolderReport(const std::wstring& left, const std::wstring& right, const
         {
         case FOLDER_LEFT_ONLY:
             state = "왼쪽에만 있음";
-            color = "d";
+            color = leftColor;
             break;
         case FOLDER_RIGHT_ONLY:
             state = "오른쪽에만 있음";
-            color = "a";
+            color = rightColor;
             break;
         case FOLDER_ERROR:
             state = "읽지 못함";

@@ -17,6 +17,19 @@ const Theme& Settings::GetTheme() const
     return themes[themeIndex];
 }
 
+RowKind Settings::GetShownKind(RowKind kind) const
+{
+    if (newLeft && kind == ROW_ADDED)
+    {
+        return ROW_REMOVED;
+    }
+    if (newLeft && kind == ROW_REMOVED)
+    {
+        return ROW_ADDED;
+    }
+    return kind;
+}
+
 float Settings::GetFontSize() const
 {
     return GetTheme().fontSize * zoom / 100.0f;
@@ -167,6 +180,7 @@ void LoadSettings(Settings& settings)
     settings.editLock = ReadInt(path, SECTION_VIEW, L"EditLock", 1, 0, 1) == 1;
     settings.makeBackup = ReadInt(path, SECTION_VIEW, L"Backup", 1, 0, 1) == 1;
     settings.codeMap = ReadBool(path, SECTION_VIEW, L"CodeMap");
+    settings.newLeft = ReadBool(path, SECTION_VIEW, L"NewLeft");
     settings.showSide = ReadInt(path, SECTION_VIEW, L"ShowSide", 1, 0, 1) == 1;
     settings.showBottom = ReadInt(path, SECTION_VIEW, L"ShowBottom", 1, 0, 1) == 1;
     settings.sideWidth = static_cast<float>(ReadInt(path, SECTION_VIEW, L"SideWidth", 250, 120, 1000));
@@ -239,6 +253,7 @@ void SaveSettings(const Settings& settings)
     WriteInt(path, SECTION_VIEW, L"EditLock", static_cast<int>(settings.editLock));
     WriteInt(path, SECTION_VIEW, L"Backup", static_cast<int>(settings.makeBackup));
     WriteInt(path, SECTION_VIEW, L"CodeMap", static_cast<int>(settings.codeMap));
+    WriteInt(path, SECTION_VIEW, L"NewLeft", static_cast<int>(settings.newLeft));
     WriteInt(path, SECTION_VIEW, L"ShowSide", static_cast<int>(settings.showSide));
     WriteInt(path, SECTION_VIEW, L"ShowBottom", static_cast<int>(settings.showBottom));
     WriteInt(path, SECTION_VIEW, L"SideWidth", static_cast<int>(settings.sideWidth));

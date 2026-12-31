@@ -859,6 +859,17 @@ const GitBranch* CGitPage::GetSelectedBranch() const
     return &m_state.branches[m_branchGrid.selected];
 }
 
+// 최신본이 설정에서 고른 쪽에 오도록 연다
+void CGitPage::OpenVersions(const std::wstring& name, const std::string& older, const std::string& newer)
+{
+    if (m_host.GetSettings().newLeft)
+    {
+        m_host.OpenMemoryPair(name, newer, older);
+        return;
+    }
+    m_host.OpenMemoryPair(name, older, newer);
+}
+
 void CGitPage::OpenFile(int row)
 {
     if (row < 0 || row >= static_cast<int>(m_files.size()))
@@ -878,7 +889,7 @@ void CGitPage::OpenFile(int row)
             return;
         }
 
-        // 왼쪽은 마지막 커밋의 내용, 오른쪽은 고칠 수 있는 실제 파일이다
+        // 한쪽은 마지막 커밋의 내용, 다른 쪽은 고칠 수 있는 실제 파일이다
         ProcessResult old = RunGit(m_root, { L"show", L"HEAD:" + slashPath });
         std::wstring path = m_root + L"\\" + file.path;
         std::replace(path.begin(), path.end(), L'/', L'\\');
@@ -895,8 +906,12 @@ void CGitPage::OpenFile(int row)
         }
         if (file.changed == L'D' || GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES)
         {
-            m_host.OpenMemoryPair(file.path, old.output, std::string());
+            OpenVersions(file.path, old.output, std::string());
             return;
+        }
+        if (m_host.GetSettings().newLeft)
+        {
+            std::swap(before, path);
         }
         m_host.OpenPair(before, path);
         return;
@@ -905,7 +920,7 @@ void CGitPage::OpenFile(int row)
     const std::wstring hash = Utf8ToWide(m_state.commits[m_commitGrid.selected - 1].hash);
     ProcessResult before = RunGit(m_root, { L"show", hash + L"^:" + slashPath });
     ProcessResult after = RunGit(m_root, { L"show", hash + L":" + slashPath });
-    m_host.OpenMemoryPair(file.path, before.output, after.output);
+    OpenVersions(file.path, before.output, after.output);
 }
 
 // 충돌한 파일의 세 판을 꺼내 병합 화면으로 연다. Git 은 1번이 원본, 2번이 내 것, 3번이 상대 것이다.

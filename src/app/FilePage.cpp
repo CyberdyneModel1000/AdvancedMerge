@@ -1002,7 +1002,7 @@ bool CFilePage::OnCommand(int command, int value)
     case CMD_REPORT:
     {
         std::wstring path = AskSaveFile(m_host.GetWindow(), L"비교 보고서.html", L"HTML 파일\0*.html\0");
-        if (!path.empty() && !SaveFileReport(m_document, path))
+        if (!path.empty() && !SaveFileReport(m_document, path, m_host.GetSettings().newLeft))
         {
             m_host.ShowError(L"보고서를 저장하지 못했습니다.\n" + path);
         }

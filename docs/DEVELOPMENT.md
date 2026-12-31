@@ -69,6 +69,10 @@ Release에서는 배열 범위를 벗어나도 티가 나지 않습니다. Visua
 cmake -B dbg -DCMAKE_TOOLCHAIN_FILE=cmake-mingw.toolchain -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS="-D_GLIBCXX_DEBUG -O1"
 ```
 
+## 추가와 삭제의 방향
+
+비교 엔진은 언제나 왼쪽을 옛것으로 보고 `ROW_ADDED`와 `ROW_REMOVED`를 정합니다. 설정의 "왼쪽이 최신본"은 결과를 바꾸지 않고 보여 줄 때만 뒤집습니다. 기호, 이름, 색을 정할 때는 `row.kind`를 바로 쓰지 말고 `Settings::GetShownKind`를 거칩니다.
+
 ## 갑자기 꺼지지 않게 지킬 것
 
 1.1.1에서 실제로 꺼지던 원인을 고치며 정한 규칙입니다.
