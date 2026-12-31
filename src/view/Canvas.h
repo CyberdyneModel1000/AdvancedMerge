@@ -10,6 +10,7 @@
 
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 // COM 객체를 들고 있다가 사라질 때 Release 를 불러 주는 간단한 포인터
 template <class T>
@@ -122,6 +123,11 @@ public:
 
     // 한 줄짜리 글자 배치를 만든다. 코드 한 줄을 여러 색으로 그릴 때 쓴다.
     ComRef<IDWriteTextLayout> CreateLayout(const std::wstring& text, FontKind font, float size, float lineHeight);
+
+    // 픽셀을 직접 채워 그림을 만든다. 사각형 수천 개를 매번 그리는 대신 한 번 만들어 두고 쓴다.
+    // 픽셀은 파랑, 초록, 빨강, 투명도 순서이고 색에 투명도를 미리 곱해 둔 값이다.
+    ComRef<ID2D1Bitmap> CreatePicture(const std::vector<UINT32>& pixels, int width, int height);
+    void DrawPicture(ID2D1Bitmap* picture, float x, float y);
 
     void PushClip(const D2D1_RECT_F& rect);
     void PopClip();

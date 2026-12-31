@@ -24,6 +24,12 @@ static Side GetOther(Side side)
 // 비교가 이 시간(ms)보다 오래 걸리면 뒤쪽 스레드에 맡긴다
 static const int QUICK_COMPARE = 4;
 
+// 바뀐 파일을 다시 읽을지 묻고 나서 이 시간(ms) 동안은 또 묻지 않는다. 질문 창이 닫힐 때도 창이 활성화되기 때문이다.
+static const ULONGLONG ASK_AGAIN = 500;
+
+// 바뀐 파일을 읽지 못했을 때 0.1초 간격으로 다시 해 보는 횟수
+static const int RELOAD_TRIES = 5;
+
 CFilePage::CFilePage(IHost& host) : CPage(host), m_view(host.GetCanvas(), m_document, host.GetSettings())
 {
     m_document.SetOptions(host.GetSettings().options);
@@ -226,6 +232,35 @@ void CFilePage::Draw()
     m_view.Draw();
 }
 
+void CFilePage::DrawLine()
+{
+    m_view.DrawCurrentLine();
+}
+
+CFilePage::EditState CFilePage::GetEditState() const
+{
+    EditState state;
+
+    state.shape = m_view.GetShape();
+    state.modified = IsModified();
+    state.canUndo = m_document.CanUndo();
+    state.canRedo = m_document.CanRedo();
+    return state;
+}
+
+// 줄 안의 글자만 바뀌었으면 그 줄만 그린다. 창 전체를 그리면 글자를 칠 때마다 밀린다.
+void CFilePage::RedrawAfter(const EditState& before)
+{
+    EditState after = GetEditState();
+
+    if (before.modified == after.modified && before.canUndo == after.canUndo && before.canRedo == after.canRedo && CCompareView::IsSameShape(before.shape, after.shape))
+    {
+        m_host.RedrawLine();
+        return;
+    }
+    m_host.Redraw();
+}
+
 void CFilePage::OnSettings()
 {
     m_document.SetOptions(m_host.GetSettings().options);
@@ -347,6 +382,18 @@ bool CFilePage::IsLocked()
 
 bool CFilePage::OnKey(WPARAM key, bool control, bool shift)
 {
+    EditState before = GetEditState();
+
+    if (!HandleKey(key, control, shift))
+    {
+        return false;
+    }
+    RedrawAfter(before);
+    return true;
+}
+
+bool CFilePage::HandleKey(WPARAM key, bool control, bool shift)
+{
     if (m_view.OnKey(key, control, shift))
     {
         return true;
@@ -361,7 +408,6 @@ bool CFilePage::OnKey(WPARAM key, bool control, bool shift)
         if (!IsLocked() && m_document.IsOpen(m_view.GetFocusSide()))
         {
             m_view.DeleteText(key == VK_DELETE, control);
-            m_host.Redraw();
         }
         return true;
     }
@@ -380,8 +426,9 @@ void CFilePage::OnChar(wchar_t c)
     }
     if (c != L'\r')
     {
+        EditState before = GetEditState();
         m_view.InsertText(std::wstring(1, c), true);
-        m_host.Redraw();
+        RedrawAfter(before);
         return;
     }
 
@@ -410,6 +457,11 @@ void CFilePage::OnFocus(bool focused)
 bool CFilePage::OnBlink()
 {
     m_view.BlinkCaret();
+    if (m_view.GetShape().covered)
+    {
+        m_host.Redraw();
+        return false;
+    }
     return true;
 }
 
@@ -755,7 +807,7 @@ void CFilePage::OnActivate()
     std::wstring error;
 
     // 질문 창을 닫으면 창이 다시 활성화되어 또 불리므로 겹치지 않게 막는다
-    if (m_asking)
+    if (m_asking || GetTickCount64() - m_askedTime < ASK_AGAIN)
     {
         return;
     }
@@ -779,9 +831,16 @@ void CFilePage::OnActivate()
     }
     if (MessageBoxW(m_host.GetWindow(), text.c_str(), L"AdvancedMerge", MB_YESNO | MB_ICONQUESTION) == IDYES)
     {
-        if (!m_document.Reload(error))
+        // 다른 프로그램이 아직 저장하는 중이면 잠깐 읽을 수 없다. 조금 기다리며 다시 해 본다.
+        bool loaded = m_document.Reload(error);
+        for (int i = 0; i < RELOAD_TRIES && !loaded; ++i)
         {
-            m_host.ShowError(error);
+            Sleep(100);
+            loaded = m_document.Reload(error);
+        }
+        if (!loaded)
+        {
+            m_host.ShowError(error + L"\n지금은 앞서 읽은 내용을 그대로 보여 줍니다.");
         }
         AfterChange();
     }
@@ -791,6 +850,7 @@ void CFilePage::OnActivate()
         m_document.GetFile(SIDE_RIGHT).RememberDiskTime();
     }
     m_asking = false;
+    m_askedTime = GetTickCount64();
 }
 
 void CFilePage::SetFind(const std::wstring& text, const FindOptions& options)

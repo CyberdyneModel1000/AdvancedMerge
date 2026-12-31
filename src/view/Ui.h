@@ -63,6 +63,10 @@ public:
     void ClearMouse();
     bool IsHot(const D2D1_RECT_F& rect) const;
 
+    // 화면의 일부만 다시 그리는 동안 누를 수 있는 자리가 두 번 등록되지 않게 한다
+    void KeepHits();
+    void DropNewHits();
+
     // 그 자리에 있는 부품. 겹쳐 있으면 나중에 그린 것이 위이다. 없으면 nullptr
     const UiHit* Find(float x, float y) const;
     const UiHit* GetHot() const;
@@ -93,6 +97,7 @@ private:
     CCanvas& m_canvas;
     const Settings& m_settings;
     std::vector<UiHit> m_hits;
+    size_t m_keptHits = 0;
 
     // 직전에 그린 화면의 부품. 그리는 도중에는 새 목록이 아직 덜 찼으므로 이쪽을 본다.
     std::vector<UiHit> m_shown;

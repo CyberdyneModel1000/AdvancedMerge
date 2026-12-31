@@ -49,21 +49,27 @@ bool CDocument::Open(Side side, const std::wstring& path, std::wstring& error)
 
 bool CDocument::Reload(std::wstring& error)
 {
+    CTextFile files[SIDE_COUNT];
+
+    // 양쪽을 모두 읽은 뒤에 한꺼번에 바꾼다. 한쪽만 바꾸고 실패하면 줄 내용과 비교 결과가 어긋나서
+    // 화면을 그릴 때 없는 줄을 읽게 된다.
     for (int i = SIDE_LEFT; i < SIDE_COUNT; ++i)
     {
-        if (!m_open[i])
+        // 직접 고른 인코딩을 잊지 않도록 지금 것을 복사해 그 위에 읽는다
+        files[i] = m_files[i];
+        if (m_open[i] && !m_files[i].IsMemory() && !files[i].Load(m_files[i].GetPath()))
         {
-            continue;
-        }
-
-        CTextFile file;
-        if (!file.Load(m_files[i].GetPath()))
-        {
-            error = file.GetError();
+            error = files[i].GetError();
             return false;
         }
-        m_files[i] = file;
-        m_distance[i] = 0;
+    }
+    for (int i = SIDE_LEFT; i < SIDE_COUNT; ++i)
+    {
+        if (m_open[i] && !m_files[i].IsMemory())
+        {
+            m_files[i] = files[i];
+            m_distance[i] = 0;
+        }
     }
 
     m_undo.clear();

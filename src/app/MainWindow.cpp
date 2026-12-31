@@ -153,6 +153,18 @@ Settings& CMainWindow::GetSettings()
 
 void CMainWindow::Redraw()
 {
+    m_fullPending = true;
+    m_linePending = false;
+    InvalidateRect(m_window, nullptr, FALSE);
+}
+
+void CMainWindow::RedrawLine()
+{
+    if (m_fullPending)
+    {
+        return;
+    }
+    m_linePending = true;
     InvalidateRect(m_window, nullptr, FALSE);
 }
 
@@ -480,7 +492,7 @@ LRESULT CMainWindow::OnMessage(UINT message, WPARAM wp, LPARAM lp)
     case WM_TIMER:
         if (wp == TIMER_BLINK && page != nullptr && GetFocus() == m_window && page->OnBlink())
         {
-            Redraw();
+            RedrawLine();
         }
         if (wp == TIMER_IDLE)
         {
@@ -1569,59 +1581,85 @@ void CMainWindow::Layout()
     }
 }
 
+// 커서가 있는 줄과 아래쪽 상태만 그린다. 나머지는 앞서 그린 화면이 그대로 남아 있다.
+void CMainWindow::PaintLine()
+{
+    GetPage()->DrawLine();
+    m_ui.KeepHits();
+    DrawDocumentStatus();
+    m_ui.DropNewHits();
+}
+
+void CMainWindow::PaintAll()
+{
+    const Theme& theme = m_settings.GetTheme();
+    D2D1_SIZE_F size = m_canvas.GetSize();
+
+    // 화면 내용이 바뀌었으면 아래 목록도 맞춘다
+    CFilePage* file = GetFilePage();
+    if (file != nullptr && (m_gridPage != file->id || m_gridRevision != file->GetRevision()) && !file->GetDocument().NeedsCompare())
+    {
+        m_gridPage = file->id;
+        m_gridRevision = file->GetRevision();
+        FillDiffGrid();
+        FillFindGrid();
+    }
+
+    m_ui.Begin();
+    m_canvas.FillRect(D2D1::RectF(0.0f, 0.0f, size.width, size.height), theme.toolBack);
+    if (GetPage() != nullptr)
+    {
+        m_canvas.PushClip(m_pageRect);
+        GetPage()->Draw();
+        m_canvas.PopClip();
+    }
+    else
+    {
+        DrawEmpty();
+    }
+    DrawMenuBar();
+    DrawToolBar();
+    if (m_settings.showSide)
+    {
+        DrawSide();
+    }
+    DrawTabs();
+    DrawPathBar();
+    DrawDocumentStatus();
+    if (m_bottomRect.bottom > m_bottomRect.top)
+    {
+        DrawBottom();
+    }
+    DrawStatus();
+    if (m_showTip)
+    {
+        m_ui.Tooltip();
+    }
+}
+
 void CMainWindow::OnPaint()
 {
     PAINTSTRUCT paint = {};
+    bool lineOnly = m_linePending && !m_fullPending && !m_showTip && GetPage() != nullptr;
+
     BeginPaint(m_window, &paint);
+    m_linePending = false;
+    m_fullPending = false;
 
     if (m_canvas.Begin())
     {
-        const Theme& theme = m_settings.GetTheme();
-        D2D1_SIZE_F size = m_canvas.GetSize();
-
-        // 화면 내용이 바뀌었으면 아래 목록도 맞춘다
-        CFilePage* file = GetFilePage();
-        if (file != nullptr && (m_gridPage != file->id || m_gridRevision != file->GetRevision()) && !file->GetDocument().NeedsCompare())
+        if (lineOnly && m_paintedDevice == m_canvas.GetDeviceNumber())
         {
-            m_gridPage = file->id;
-            m_gridRevision = file->GetRevision();
-            FillDiffGrid();
-            FillFindGrid();
-        }
-
-        m_ui.Begin();
-        m_canvas.FillRect(D2D1::RectF(0.0f, 0.0f, size.width, size.height), theme.toolBack);
-        if (GetPage() != nullptr)
-        {
-            m_canvas.PushClip(m_pageRect);
-            GetPage()->Draw();
-            m_canvas.PopClip();
+            PaintLine();
         }
         else
         {
-            DrawEmpty();
-        }
-        DrawMenuBar();
-        DrawToolBar();
-        if (m_settings.showSide)
-        {
-            DrawSide();
-        }
-        DrawTabs();
-        DrawPathBar();
-        DrawDocumentStatus();
-        if (m_bottomRect.bottom > m_bottomRect.top)
-        {
-            DrawBottom();
-        }
-        DrawStatus();
-        if (m_showTip)
-        {
-            m_ui.Tooltip();
+            PaintAll();
         }
         if (m_canvas.End())
         {
             m_paintFailures = 0;
+            m_paintedDevice = m_canvas.GetDeviceNumber();
         }
         else if (m_paintFailures < MAX_PAINT_FAILURES)
         {
@@ -2444,7 +2482,15 @@ void CMainWindow::OnKeyDown(WPARAM key)
     if (page != nullptr && page->OnKey(key, control, shift))
     {
         SetTimer(m_window, TIMER_IDLE, 150, nullptr);
-        Refresh();
+        if (m_linePending)
+        {
+            // 한 줄만 바뀌었으므로 배치는 그대로다
+            UpdateTitle();
+        }
+        else
+        {
+            Refresh();
+        }
     }
 }
 

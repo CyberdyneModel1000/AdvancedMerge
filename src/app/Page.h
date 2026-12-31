@@ -27,6 +27,9 @@ public:
     virtual Settings& GetSettings() = 0;
     virtual void Redraw() = 0;
 
+    // 커서가 있는 줄만 다시 그린다. 이미 전체를 그리기로 되어 있으면 아무 일도 하지 않는다.
+    virtual void RedrawLine() = 0;
+
     // 손을 뗀 지 2초가 되면 OnRest 를 부른다. 다시 부르면 처음부터 센다.
     virtual void StartRest() = 0;
 
@@ -83,6 +86,11 @@ public:
     }
 
     virtual void Draw() = 0;
+
+    // 커서가 있는 줄만 그린다. RedrawLine 을 쓰는 화면만 만든다.
+    virtual void DrawLine()
+    {
+    }
 
     // 설정이나 테마가 바뀌었을 때
     virtual void OnSettings()

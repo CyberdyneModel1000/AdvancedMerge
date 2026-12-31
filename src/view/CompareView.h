@@ -71,6 +71,27 @@ public:
     void SetFocused(bool focused);
     void BlinkCaret();
 
+    // 고치기 전과 후의 모양. 같으면 커서가 있는 줄만 다시 그려도 된다.
+    struct Shape
+    {
+        Side focus = SIDE_LEFT;
+        int row = 0;
+        int hunk = 0;
+        int kind = 0;
+        size_t hunkCount = 0;
+        int rebuilds = 0;
+        float scroll = 0.0f;
+        float sideScroll = 0.0f;
+        bool selected = false;
+        bool covered = false;
+    };
+
+    Shape GetShape() const;
+    static bool IsSameShape(const Shape& a, const Shape& b);
+
+    // 커서가 있는 줄과 아래의 상세 줄만 그린다
+    void DrawCurrentLine();
+
     // 커서의 화면 위치. 한글 입력 창을 띄울 자리를 정할 때 쓴다.
     bool GetCaretRect(D2D1_RECT_F& rect) const;
 
@@ -174,6 +195,7 @@ private:
 
     const CachedLine& GetCachedLine(Side side, int row);
     void DropOldLines();
+    void BuildMapPicture(const D2D1_RECT_F& map, int width, int height);
     CachedLine MakeLine(Side side, int row, float fontSize, float lineHeight);
 
     CCanvas& m_canvas;
@@ -206,6 +228,16 @@ private:
     // 아래 상세 줄에 보이는 현재 줄
     CachedLine m_detail[SIDE_COUNT];
     int m_detailRow = -1;
+
+    // 줄 배치를 통째로 버리거나 다른 줄의 색까지 바뀐 횟수
+    int m_rebuilds = 0;
+
+    // 전체 코드 요약을 그려 둔 그림과 그때의 상태
+    ComRef<ID2D1Bitmap> m_mapPicture;
+    int m_mapRevision = -1;
+    int m_mapWidth = 0;
+    int m_mapHeight = 0;
+    UINT32 m_mapColor = 0;
     int m_detailRevision = -1;
 
     int m_revision = -1;

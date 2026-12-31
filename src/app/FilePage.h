@@ -47,6 +47,7 @@ public:
     bool GetPaths(std::wstring& left, std::wstring& right) const override;
     void SetRect(const D2D1_RECT_F& rect) override;
     void Draw() override;
+    void DrawLine() override;
     void OnSettings() override;
     bool OnMouseDown(float x, float y, int clicks, bool shift) override;
     bool OnMouseMove(float x, float y, bool pressed) override;
@@ -69,6 +70,18 @@ public:
     bool GetCaretRect(D2D1_RECT_F& rect) const override;
 
 private:
+    // 고치기 전의 상태. 고친 뒤와 견주어 한 줄만 다시 그릴지 정한다.
+    struct EditState
+    {
+        CCompareView::Shape shape;
+        bool modified = false;
+        bool canUndo = false;
+        bool canRedo = false;
+    };
+
+    EditState GetEditState() const;
+    void RedrawAfter(const EditState& before);
+    bool HandleKey(WPARAM key, bool control, bool shift);
     bool IsLocked();
     void AfterChange();
     void UpdateRecovery();
@@ -100,4 +113,5 @@ private:
     std::shared_ptr<CompareJob> m_job;
     std::thread m_thread;
     bool m_asking = false;
+    ULONGLONG m_askedTime = 0;
 };

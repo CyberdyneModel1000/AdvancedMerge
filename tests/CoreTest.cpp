@@ -681,6 +681,34 @@ static void TestLongLineRegex()
     Check(document.GetFile(SIDE_LEFT).lines[0].text.size() == longLine.size() && document.GetFile(SIDE_LEFT).lines[1].text == L"xc 1", "long line kept");
 }
 
+// 한쪽을 읽지 못하면 다른 쪽도 바꾸지 않아야 한다. 한쪽만 짧아지면 비교 결과가 없는 줄을 가리켜 프로그램이 꺼진다.
+static void TestReloadFailure()
+{
+    wchar_t folder[MAX_PATH] = {};
+    CDocument document;
+    std::wstring error;
+
+    GetTempPathW(MAX_PATH, folder);
+    std::wstring left = std::wstring(folder) + L"am_reload_a.txt";
+    std::wstring right = std::wstring(folder) + L"am_reload_b.txt";
+    WriteBytes(left, "1\n2\n3\n4\n5\n");
+    WriteBytes(right, "1\n2\n3\n4\n6\n");
+    document.Open(SIDE_LEFT, left, error);
+    document.Open(SIDE_RIGHT, right, error);
+    size_t rowCount = document.GetRows().size();
+
+    WriteBytes(left, "1\n");
+    HANDLE lock = CreateFileW(right.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    Check(!document.Reload(error), "reload locked");
+    Check(document.GetFile(SIDE_LEFT).lines.size() == 5 && document.GetRows().size() == rowCount, "reload keeps both");
+    Check(document.GetFile(SIDE_LEFT).IsChangedOnDisk(), "reload asks again");
+    CloseHandle(lock);
+
+    Check(document.Reload(error) && document.GetFile(SIDE_LEFT).lines.size() == 1 && document.GetRows().size() == 5, "reload after unlock");
+    DeleteFileW(left.c_str());
+    DeleteFileW(right.c_str());
+}
+
 int main()
 {
     TestRoundTrip();
@@ -701,6 +729,7 @@ int main()
     TestCopyAndUndo();
     TestLargeBlock();
     TestLongLineRegex();
+    TestReloadFailure();
 
     if (g_failed > 0)
     {

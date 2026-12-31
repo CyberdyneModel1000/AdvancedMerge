@@ -79,6 +79,19 @@ void CUi::ClearMouse()
     m_mouseY = -1.0f;
 }
 
+void CUi::KeepHits()
+{
+    m_keptHits = m_hits.size();
+}
+
+void CUi::DropNewHits()
+{
+    if (m_hits.size() > m_keptHits)
+    {
+        m_hits.erase(m_hits.begin() + m_keptHits, m_hits.end());
+    }
+}
+
 bool CUi::IsHot(const D2D1_RECT_F& rect) const
 {
     return IsInside(rect, m_mouseX, m_mouseY);

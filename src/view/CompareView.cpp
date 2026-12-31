@@ -87,6 +87,7 @@ void CCompareView::ClearCache()
     m_cache[SIDE_LEFT].clear();
     m_cache[SIDE_RIGHT].clear();
     m_detailRow = -1;
+    ++m_rebuilds;
 }
 
 // 펼쳐 둔 줄을 줄 번호로 옮겨 적는다. 고친 뒤 행 번호가 달라져도 펼친 곳이 다시 접히지 않게 하기 위해서다.
@@ -335,6 +336,7 @@ void CCompareView::UpdateCommentStates(int row)
                 break;
             }
             m_inComment[side][i + 1] = inComment;
+            ++m_rebuilds;
             m_cache[side].erase(m_document.GetRowOfLine(static_cast<Side>(side), i + 1));
         }
     }
@@ -1527,6 +1529,84 @@ void CCompareView::Draw()
     DrawMapTip();
 }
 
+CCompareView::Shape CCompareView::GetShape() const
+{
+    const std::vector<DiffRow>& rows = m_document.GetRows();
+    Shape shape;
+
+    shape.focus = m_focus;
+    shape.row = m_currentRow;
+    shape.hunk = m_currentHunk;
+    if (m_currentRow >= 0 && m_currentRow < static_cast<int>(rows.size()))
+    {
+        shape.kind = rows[m_currentRow].kind;
+    }
+    shape.hunkCount = m_document.GetHunks().size();
+    shape.rebuilds = m_rebuilds;
+    shape.scroll = m_scroll;
+    shape.sideScroll = m_sideScroll;
+    shape.selected = HasSelection();
+
+    // 찾은 곳 표시나 위치 막대의 말풍선이 줄 위에 겹쳐 있으면 그 줄만 따로 그릴 수 없다
+    shape.covered = m_overMap || (m_hits != nullptr && !m_hits->empty());
+    return shape;
+}
+
+bool CCompareView::IsSameShape(const Shape& a, const Shape& b)
+{
+    return a.focus == b.focus && a.row == b.row && a.hunk == b.hunk && a.kind == b.kind && a.hunkCount == b.hunkCount && a.rebuilds == b.rebuilds
+        && a.scroll == b.scroll && a.sideScroll == b.sideScroll && !a.selected && !b.selected && !a.covered && !b.covered;
+}
+
+void CCompareView::DrawCurrentLine()
+{
+    const Theme& theme = m_settings.GetTheme();
+    float lineHeight = m_settings.GetLineHeight();
+
+    EnsureUpdated();
+    if (m_items.empty())
+    {
+        return;
+    }
+
+    int item = FindItem(m_currentRow);
+    for (int i = SIDE_LEFT; i < SIDE_COUNT; ++i)
+    {
+        Side side = static_cast<Side>(i);
+        D2D1_RECT_F pane = GetPaneRect(side);
+        float top = GetItemTop(side, item);
+        int index = item;
+        int total = static_cast<int>(m_items.size());
+
+        if (m_settings.style == STYLE_RIBBON)
+        {
+            index = m_before[side][item];
+            total = static_cast<int>(m_sideItems[side].size());
+        }
+
+        // 줄의 경계가 픽셀 중간에 걸리면 위아래 줄과 색이 섞인다. 한 픽셀 넓게 지우고 이웃한 줄까지 다시 그린다.
+        D2D1_RECT_F clip = D2D1::RectF(pane.left, std::max(pane.top, top - 1.0f), pane.right, std::min(pane.bottom, top + lineHeight + 1.0f));
+        if (clip.bottom <= clip.top)
+        {
+            continue;
+        }
+        m_canvas.PushClip(clip);
+        m_canvas.FillRect(clip, theme.background);
+        for (int k = std::max(0, index - 1); k <= index + 1 && k < total; ++k)
+        {
+            int shown = k;
+            if (m_settings.style == STYLE_RIBBON)
+            {
+                shown = m_sideItems[side][k];
+            }
+            DrawItem(side, shown, pane, top + (k - index) * lineHeight);
+        }
+        m_canvas.PopClip();
+    }
+    DrawSideScroll();
+    DrawDetail();
+}
+
 void CCompareView::DrawPane(Side side)
 {
     D2D1_RECT_F pane = GetPaneRect(side);
@@ -1698,6 +1778,7 @@ void CCompareView::DropOldLines()
     {
         m_deviceNumber = m_canvas.GetDeviceNumber();
         ClearCache();
+        m_mapPicture.Reset();
     }
 }
 
@@ -2015,18 +2096,42 @@ void CCompareView::DrawMap()
 // 줄이 픽셀보다 많으면 같은 자리에 겹치는 줄은 건너뛰므로 큰 파일에서도 느려지지 않는다.
 void CCompareView::DrawCodeMap(const D2D1_RECT_F& map)
 {
+    float scale = m_canvas.GetScale();
+    int width = static_cast<int>(std::ceil((map.right - map.left) * scale));
+    int height = static_cast<int>(std::ceil((map.bottom - map.top) * scale));
+    UINT32 color = m_settings.GetTheme().muted;
+
+    // 낱말마다 사각형을 그리면 이 요약 하나가 화면 그리는 시간의 대부분을 차지한다.
+    // 그림으로 만들어 두고 내용이나 크기가 바뀌었을 때만 다시 만든다.
+    DropOldLines();
+    if (m_mapPicture.Get() == nullptr || m_mapRevision != m_revision || m_mapWidth != width || m_mapHeight != height || m_mapColor != color)
+    {
+        BuildMapPicture(map, width, height);
+        m_mapRevision = m_revision;
+        m_mapWidth = width;
+        m_mapHeight = height;
+        m_mapColor = color;
+    }
+    m_canvas.DrawPicture(m_mapPicture.Get(), map.left, map.top);
+}
+
+void CCompareView::BuildMapPicture(const D2D1_RECT_F& map, int width, int height)
+{
     const float CHAR_WIDTH = 0.8f;
     const float LINE_GAP = 2.0f;
-    const Theme& theme = m_settings.GetTheme();
+    const float LEFT = 12.0f;
     const std::vector<DiffRow>& rows = m_document.GetRows();
-    float left = map.left + 12.0f;
-    size_t limit = static_cast<size_t>((map.right - 8.0f - left) / CHAR_WIDTH);
+    float scale = m_canvas.GetScale();
+    size_t limit = static_cast<size_t>(std::max(0.0f, map.right - map.left - 8.0f - LEFT) / CHAR_WIDTH);
     float step = (map.bottom - map.top) / rows.size();
-    float drawn = map.top - LINE_GAP;
+    float drawn = -LINE_GAP;
+    int thick = std::max(1, static_cast<int>(scale + 0.5f));
 
+    // 글자가 픽셀을 얼마나 덮는지를 먼저 모은다. 글자 폭이 한 픽셀보다 좁아서 나눠 담아야 한다.
+    std::vector<float> cover(static_cast<size_t>(std::max(0, width)) * std::max(0, height), 0.0f);
     for (size_t i = 0; i < rows.size(); ++i)
     {
-        float top = map.top + i * step;
+        float top = i * step;
         Side side = SIDE_RIGHT;
         size_t column = 0;
 
@@ -2040,28 +2145,46 @@ void CCompareView::DrawCodeMap(const D2D1_RECT_F& map)
             side = SIDE_LEFT;
         }
 
+        int y = static_cast<int>(top * scale);
         const std::wstring& text = m_document.GetFile(side).lines[rows[i].line[side]].text;
-        for (size_t k = 0; k < text.size() && column < limit; )
+        for (size_t k = 0; k < text.size() && column < limit; ++k)
         {
-            size_t begin = column;
-            while (k < text.size() && column < limit && text[k] != L' ' && text[k] != L'\t')
-            {
-                ++k;
-                ++column;
-            }
-            if (column > begin)
-            {
-                m_canvas.FillRect(D2D1::RectF(left + begin * CHAR_WIDTH, top, left + column * CHAR_WIDTH, top + 1.0f), theme.muted);
-                continue;
-            }
             if (text[k] == L'\t')
             {
-                column += 3;
+                column += 4;
+                continue;
+            }
+            if (text[k] != L' ')
+            {
+                float begin = (LEFT + column * CHAR_WIDTH) * scale;
+                float end = begin + CHAR_WIDTH * scale;
+                for (int x = static_cast<int>(begin); x < end && x < width; ++x)
+                {
+                    float part = std::min(end, x + 1.0f) - std::max(begin, static_cast<float>(x));
+                    for (int line = y; line < y + thick && line < height; ++line)
+                    {
+                        cover[static_cast<size_t>(line) * width + x] += part;
+                    }
+                }
             }
             ++column;
-            ++k;
         }
     }
+
+    UINT32 color = m_settings.GetTheme().muted;
+    std::vector<UINT32> pixels(cover.size(), 0);
+    for (size_t i = 0; i < cover.size(); ++i)
+    {
+        float alpha = std::min(1.0f, cover[i]);
+        if (alpha > 0.0f)
+        {
+            UINT32 red = static_cast<UINT32>(((color >> 16) & 0xFF) * alpha + 0.5f);
+            UINT32 green = static_cast<UINT32>(((color >> 8) & 0xFF) * alpha + 0.5f);
+            UINT32 blue = static_cast<UINT32>((color & 0xFF) * alpha + 0.5f);
+            pixels[i] = (static_cast<UINT32>(alpha * 255.0f + 0.5f) << 24) | (red << 16) | (green << 8) | blue;
+        }
+    }
+    m_mapPicture = m_canvas.CreatePicture(pixels, width, height);
 }
 
 void CCompareView::DrawMapTip()

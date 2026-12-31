@@ -114,9 +114,10 @@ bool CCanvas::PrepareTarget()
     GetClientRect(m_window, &rect);
 
     D2D1_RENDER_TARGET_PROPERTIES common = D2D1::RenderTargetProperties();
-    D2D1_HWND_RENDER_TARGET_PROPERTIES target = D2D1::HwndRenderTargetProperties(m_window, D2D1::SizeU(rect.right, rect.bottom), D2D1_PRESENT_OPTIONS_IMMEDIATELY);
+    D2D1_HWND_RENDER_TARGET_PROPERTIES target = D2D1::HwndRenderTargetProperties(m_window, D2D1::SizeU(rect.right, rect.bottom), static_cast<D2D1_PRESENT_OPTIONS>(D2D1_PRESENT_OPTIONS_IMMEDIATELY | D2D1_PRESENT_OPTIONS_RETAIN_CONTENTS));
 
     // 모니터가 다음 화면을 그릴 때까지 기다리지 않는다. 기다리면 그동안 키 입력이 밀린다.
+    // 앞서 그린 화면을 남겨 두게 한 것은 글자를 칠 때 그 줄만 다시 그리기 위해서다.
     common.dpiX = 96.0f * m_scale;
     common.dpiY = 96.0f * m_scale;
     if (FAILED(m_factory->CreateHwndRenderTarget(common, target, m_target.Put())))
@@ -410,6 +411,31 @@ void CCanvas::DrawText(const std::wstring& text, const D2D1_RECT_F& rect, FontKi
 void CCanvas::DrawLayout(IDWriteTextLayout* layout, float x, float y, UINT32 color)
 {
     m_target->DrawTextLayout(D2D1::Point2F(x, y), layout, GetBrush(color));
+}
+
+ComRef<ID2D1Bitmap> CCanvas::CreatePicture(const std::vector<UINT32>& pixels, int width, int height)
+{
+    ComRef<ID2D1Bitmap> picture;
+
+    if (!PrepareTarget() || width <= 0 || height <= 0 || pixels.size() < static_cast<size_t>(width) * height)
+    {
+        return picture;
+    }
+
+    D2D1_PIXEL_FORMAT format = D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED);
+    m_target->CreateBitmap(D2D1::SizeU(width, height), &pixels[0], width * sizeof(UINT32), D2D1::BitmapProperties(format, 96.0f * m_scale, 96.0f * m_scale), picture.Put());
+    return picture;
+}
+
+void CCanvas::DrawPicture(ID2D1Bitmap* picture, float x, float y)
+{
+    if (picture == nullptr)
+    {
+        return;
+    }
+
+    D2D1_SIZE_F size = picture->GetSize();
+    m_target->DrawBitmap(picture, D2D1::RectF(x, y, x + size.width, y + size.height), 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
 }
 
 void CCanvas::PushClip(const D2D1_RECT_F& rect)

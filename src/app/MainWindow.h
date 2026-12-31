@@ -60,6 +60,7 @@ public:
     CUi& GetUi() override;
     Settings& GetSettings() override;
     void Redraw() override;
+    void RedrawLine() override;
     void StartRest() override;
     void SetMessage(const std::wstring& text) override;
     void OpenPair(const std::wstring& left, const std::wstring& right) override;
@@ -121,6 +122,8 @@ private:
 
     void OnCreate();
     void OnPaint();
+    void PaintAll();
+    void PaintLine();
     void OnClose();
     void OnMouseDown(float x, float y, int clicks, bool shift);
     void OnMouseMove(float x, float y, bool pressed);
@@ -242,6 +245,13 @@ private:
     float m_mouseY = 0.0f;
     int m_exitCode = 0;
     int m_paintFailures = 0;
+
+    // 다음에 그릴 때 창 전체를 그릴지, 커서가 있는 줄만 그릴지
+    bool m_fullPending = false;
+    bool m_linePending = false;
+
+    // 창 전체를 마지막으로 그린 그래픽 장치. 장치가 바뀌었으면 줄만 그려서는 안 된다.
+    int m_paintedDevice = 0;
     std::wstring m_title;
     bool m_endWithTab = false;
 
