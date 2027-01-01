@@ -85,7 +85,10 @@ enum TextAlign
 enum FontKind
 {
     FONT_UI,
-    FONT_CODE
+    FONT_CODE,
+
+    // 창 제목 줄의 글자. 테마마다 다르다.
+    FONT_TITLE
 };
 
 class CCanvas
@@ -96,6 +99,18 @@ public:
 
     // 코드 글꼴을 바꾼다. 이름이 비었거나 설치되어 있지 않으면 자동으로 고른다.
     void SetCodeFont(const std::wstring& name);
+
+    // 제목 줄의 글꼴. 이름이 비었거나 없으면 메뉴와 같은 글꼴을 쓴다.
+    void SetTitleFont(const std::wstring& name, bool isBold);
+
+    // 창 둘레에서 창 틀이 차지하는 폭. 그 안쪽의 왼쪽 위가 (0, 0) 이 되므로 나머지 코드는 창 틀을 몰라도 된다.
+    void SetFrame(float left, float top, float right, float bottom);
+    const D2D1_RECT_F& GetFrame() const;
+
+    // 창 안의 픽셀 자리와 그리는 좌표를 서로 바꾼다
+    D2D1_POINT_2F FromPixel(int x, int y) const;
+    POINT ToPixel(float x, float y) const;
+    RECT ToPixels(const D2D1_RECT_F& rect) const;
 
     // 그리기를 시작한다. 그래픽 장치를 쓸 수 없으면 false 를 돌려준다.
     bool Begin();
@@ -120,6 +135,14 @@ public:
     // 글자의 윤곽을 도형으로 만든다. 왼쪽 아래(기준선)가 원점이다. 그릴 자리는 PushMove 로 정한다.
     ComRef<ID2D1PathGeometry> CreateTextShape(const std::wstring& text, float size, float& width, float& height);
 
+    // 아이콘의 그리기 명령(Icons.h)을 도형으로 만든다
+    ComRef<ID2D1PathGeometry> CreateIconPath(const char* text);
+
+    // 아이콘 도형을 (x, y) 에 칠하거나 긋는다
+    void FillIcon(ID2D1Geometry* path, float x, float y, UINT32 color, float alpha);
+    void ShadeIcon(ID2D1Geometry* path, float x, float y, UINT32 left, UINT32 right);
+    void StrokeIcon(ID2D1Geometry* path, float x, float y, UINT32 color, float width);
+
     // 도형을 칠하거나 두른다. from 에서 to 까지 가로로 가면서 색이 바뀐다.
     void FillShape(ID2D1Geometry* shape, float from, float to, UINT32 left, UINT32 right, float alpha);
     void FrameShape(ID2D1Geometry* shape, float from, float to, UINT32 left, UINT32 right, float line, float alpha);
@@ -133,6 +156,9 @@ public:
 
     // 화살표. direction 이 1 이면 오른쪽, -1 이면 왼쪽을 가리킨다.
     void DrawArrow(float x, float y, int direction, UINT32 color);
+
+    // 속이 찬 세모 화살표
+    void DrawPlay(float x, float y, int direction, UINT32 color);
 
     // 빗금으로 채운다. 화면 좌표에 맞춰 칠하므로 이어 붙인 칸 사이에서 빗금이 끊기지 않는다.
     void FillHatch(const D2D1_RECT_F& rect, UINT32 color);
@@ -158,6 +184,14 @@ public:
     // 모서리가 둥근 자리 안에만 그린다. 네모난 PushClip 보다 느리므로 물결처럼 잠깐 보이는 것에만 쓴다.
     void PushRoundClip(const D2D1_RECT_F& rect, float corner);
     void PopRoundClip();
+
+    // 모양 안에만 그리거나, 그리는 것 전체를 옅게 한다. 짝을 맞춰 PopLayer 를 부른다.
+    void PushShapeClip(ID2D1Geometry* shape);
+    void PushFade(float alpha);
+    void PopLayer();
+
+    // 네 모서리의 바깥을 color 로 덮어 안쪽이 둥글게 보이게 한다. 이미 그린 내용을 카드처럼 다듬을 때 쓴다.
+    void CoverCorners(const D2D1_RECT_F& rect, float corner, UINT32 color);
 
     // PopMove 를 부를 때까지 그리는 것을 옮기고 키운다. (x, y) 는 키울 때 움직이지 않는 점이다. 겹쳐 쓸 수 없다.
     void PushMove(float moveX, float moveY, float scaleX, float scaleY, float x, float y);
@@ -193,6 +227,9 @@ private:
 
     HWND m_window = nullptr;
     float m_scale = 1.0f;
+    D2D1_RECT_F m_frame = {};
+    std::wstring m_titleFont;
+    bool m_titleBold = false;
     ComRef<ID2D1Factory> m_factory;
     ComRef<IDWriteFactory> m_write;
     ComRef<ID2D1HwndRenderTarget> m_target;
@@ -202,6 +239,7 @@ private:
     // 위아래 두 색을 이어 붙인 값으로 찾는다
     std::unordered_map<UINT64, ComRef<ID2D1LinearGradientBrush>> m_shades;
     ComRef<ID2D1StrokeStyle> m_roundStroke;
+    ComRef<ID2D1StrokeStyle> m_iconStroke;
     bool m_needsFrame = false;
 
     // 이번 화면을 그리는 동안 붓을 만들지 못했다

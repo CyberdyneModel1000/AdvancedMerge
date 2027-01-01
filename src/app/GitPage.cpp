@@ -221,6 +221,26 @@ void CGitPage::AddSide(SideKind kind, int index, const std::wstring& name, const
     row.cells = { name, note };
     row.bold = bold;
     row.isTitle = kind == SIDE_TITLE;
+    switch (kind)
+    {
+    case SIDE_BRANCH:
+        row.icon = ICON_BRANCH;
+        break;
+    case SIDE_REMOTE:
+        row.icon = ICON_CLOUD;
+        break;
+    case SIDE_REMOTE_ADD:
+        row.icon = ICON_LINK;
+        break;
+    case SIDE_STASH:
+        row.icon = ICON_BOX;
+        break;
+    case SIDE_TAG:
+        row.icon = ICON_TAG;
+        break;
+    default:
+        break;
+    }
     item.kind = kind;
     item.index = index;
     m_branchGrid.rows.push_back(row);
@@ -468,6 +488,11 @@ std::wstring CGitPage::GetTitle() const
     return GetFileName(m_root);
 }
 
+std::wstring CGitPage::GetFolder() const
+{
+    return m_root;
+}
+
 IconId CGitPage::GetIcon() const
 {
     return ICON_BRANCH;
@@ -496,7 +521,7 @@ void CGitPage::DrawTools(float& x, float y)
     ui.ToolSeparator(x, y);
     ui.ToolButton(x, y, ICON_BRANCH, L"새 브랜치", CMD_GIT_NEW_BRANCH, L"지금 커밋에서 새 브랜치를 만들고 옮겨 간다", IsEnabled(CMD_GIT_NEW_BRANCH));
     ui.ToolButton(x, y, ICON_MERGE, L"병합", CMD_GIT_MERGE, L"왼쪽에서 고른 브랜치를 지금 브랜치에 합친다", IsEnabled(CMD_GIT_MERGE));
-    ui.ToolButton(x, y, ICON_SAVE, L"치워 두기", CMD_GIT_STASH, L"고친 내용을 잠시 보관하고 마지막 커밋 상태로 돌아간다. 왼쪽 목록에서 다시 꺼낸다", IsEnabled(CMD_GIT_STASH));
+    ui.ToolButton(x, y, ICON_BOX, L"치워 두기", CMD_GIT_STASH, L"고친 내용을 잠시 보관하고 마지막 커밋 상태로 돌아간다. 왼쪽 목록에서 다시 꺼낸다", IsEnabled(CMD_GIT_STASH));
 }
 
 void CGitPage::Layout()
@@ -657,9 +682,9 @@ void CGitPage::DrawCommitBox()
     ShowEdit(edit.bottom - edit.top > 20.0f);
     if (memcmp(&edit, &m_editRect, sizeof(edit)) != 0 && m_edit != nullptr)
     {
-        float scale = canvas.GetScale();
+        RECT place = canvas.ToPixels(D2D1::RectF(edit.left + 6.0f, edit.top + 5.0f, edit.right - 6.0f, std::max(edit.top + 15.0f, edit.bottom - 5.0f)));
         m_editRect = edit;
-        MoveWindow(m_edit, static_cast<int>((edit.left + 6.0f) * scale), static_cast<int>((edit.top + 5.0f) * scale), static_cast<int>((edit.right - edit.left - 12.0f) * scale), static_cast<int>(std::max(10.0f, edit.bottom - edit.top - 10.0f) * scale), TRUE);
+        MoveWindow(m_edit, place.left, place.top, place.right - place.left, place.bottom - place.top, TRUE);
     }
 
     float bottom = m_fileRect.bottom;
@@ -750,9 +775,14 @@ void CGitPage::ShowMessage(const D2D1_RECT_F& rect)
     }
     if (memcmp(&rect, &m_messageRect, sizeof(rect)) != 0)
     {
-        float scale = m_host.GetCanvas().GetScale();
+        RECT place = m_host.GetCanvas().ToPixels(rect);
         m_messageRect = rect;
-        MoveWindow(m_message, static_cast<int>(rect.left * scale), static_cast<int>(rect.top * scale), static_cast<int>((rect.right - rect.left) * scale), static_cast<int>(std::max(10.0f, rect.bottom - rect.top) * scale), TRUE);
+        MoveWindow(m_message, place.left, place.top, place.right - place.left, std::max(10L, place.bottom - place.top), TRUE);
+    }
+    if (m_host.IsCovered())
+    {
+        HideMessage();
+        return;
     }
     if (!IsWindowVisible(m_message))
     {
@@ -770,7 +800,7 @@ void CGitPage::HideMessage()
 
 void CGitPage::ShowEdit(bool show)
 {
-    if (!show)
+    if (!show || m_host.IsCovered())
     {
         if (m_edit != nullptr)
         {
@@ -985,18 +1015,18 @@ void CGitPage::OnMouseUp()
 void CGitPage::OnWheel(float notches, bool sideways)
 {
     POINT point = {};
-    float scale = m_host.GetCanvas().GetScale();
 
     GetCursorPos(&point);
     ScreenToClient(m_host.GetWindow(), &point);
+    D2D1_POINT_2F mouse = m_host.GetCanvas().FromPixel(point.x, point.y);
     for (CGrid* grid : { &m_branchGrid, &m_commitGrid, &m_fileGrid })
     {
-        if (grid->Contains(point.x / scale, point.y / scale))
+        if (grid->Contains(mouse.x, mouse.y))
         {
             grid->Scroll(-notches * 3.0f);
         }
     }
-    if (!m_patchView.Contains(point.x / scale, point.y / scale))
+    if (!m_patchView.Contains(mouse.x, mouse.y))
     {
         return;
     }

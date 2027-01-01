@@ -2,47 +2,16 @@
 
 #include "Ui.h"
 
+#include "PixelIcons.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
 
-static const float TOOL_SIZE = 26.0f;
+static const float TOOL_SIZE = 28.0f;
 static const float GRID_HEADER = 24.0f;
 static const float GRID_ROW = 22.0f;
 static const float GRID_BAR = 12.0f;
-
-// 아이콘은 16 x 16 칸 위의 꺾은선으로 적어 둔다. 점은 "x,y" 이고 세미콜론에서 선이 끊긴다.
-static const char* const ICONS[ICON_COUNT] =
-{
-    "",
-    "3.5,1.5 9.5,1.5 12.5,4.5 12.5,14.5 3.5,14.5 3.5,1.5;9.5,1.5 9.5,4.5 12.5,4.5",
-    "1.5,13 1.5,3.5 5.8,3.5 7.3,5 14.5,5 14.5,13 1.5,13",
-    "2.5,2.5 11.5,2.5 13.5,4.5 13.5,13.5 2.5,13.5 2.5,2.5;5,2.5 5,6 10.5,6 10.5,2.5;4.5,13.5 4.5,9 11.5,9 11.5,13.5",
-    "6,3 3,6 6,9;3,6 10,6 12,6.7 13,8.5 13,10 12,12 10,13 7,13",
-    "10,3 13,6 10,9;13,6 6,6 4,6.7 3,8.5 3,10 4,12 6,13 9,13",
-    "8,13.5 8,3;4,7 8,3 12,7",
-    "8,2.5 8,13;4,9 8,13 12,9",
-    "13.5,8 3,8;7,4 3,8 7,12",
-    "2.5,8 13,8;9,4 13,8 9,12",
-    "3.5,7.5 12.5,7.5 12.5,14 3.5,14 3.5,7.5;5.5,7.5 5.5,4.5 6.5,2.8 8,2.2 9.5,2.8 10.5,4.5 10.5,7.5;8,10 8,11.8",
-    "3.5,7.5 12.5,7.5 12.5,14 3.5,14 3.5,7.5;5.5,7.5 5.5,4 6.5,2.3 8,1.7 9.5,2.3 10.5,4;8,10 8,11.8",
-    "13,3 13,6.5 9.5,6.5;13,6.5 11.5,4 9.5,2.9 7,2.8 4.6,4 3.2,6;3,13 3,9.5 6.5,9.5;3,9.5 4.5,12 6.5,13.1 9,13.2 11.4,12 12.8,10",
-    "2.5,5.5 13,5.5;10,2.5 13,5.5 10,8.5;13.5,10.5 3,10.5;6,7.5 3,10.5 6,13.5",
-    "10.5,6.5 9.8,9 8,10.3 5.5,10.4 3.3,9 2.5,6.5 3.3,4 5.5,2.6 8,2.7 9.8,4 10.5,6.5;9.6,9.4 14,13.8",
-    "4,4 12,12;12,4 4,12",
-    "4,6.5 8,10.5 12,6.5",
-    "6,4 10,8 6,12",
-    "8,5.6 9.7,6.3 10.4,8 9.7,9.7 8,10.4 6.3,9.7 5.6,8 6.3,6.3 8,5.6;8,1.5 8,3.6;8,12.4 8,14.5;1.5,8 3.6,8;12.4,8 14.5,8;3.4,3.4 4.9,4.9;11.1,11.1 12.6,12.6;3.4,12.6 4.9,11.1;11.1,4.9 12.6,3.4",
-    "4,2 4,14;12,2 12,6 11,8.5 8,10 4,10.5",
-    "4.5,5 4.5,11;11.5,5 11.5,6.5 10.5,8 4.5,9;3,2 6,2 6,5 3,5 3,2;3,11 6,11 6,14 3,14 3,11;10,2 13,2 13,5 10,5 10,2",
-    "8,3 8,13;3,8 13,8",
-    "3,8.5 6.5,12 13,4.5",
-    "2,4 3,4;5,4 14,4;2,8 3,8;5,8 14,8;2,12 3,12;5,12 14,12",
-    "8,2 8,10;4.5,6.5 8,10 11.5,6.5;3,13.5 13,13.5",
-    "8,11 8,3;4.5,6.5 8,3 11.5,6.5;3,13.5 13,13.5",
-    "13.5,8 2.5,8;5.5,5 2.5,8 5.5,11;8.5,3 13.5,3;8.5,13 13.5,13",
-    "2.5,8 13.5,8;10.5,5 13.5,8 10.5,11;2.5,3 7.5,3;2.5,13 7.5,13"
-};
 
 static bool IsInside(const D2D1_RECT_F& rect, float x, float y)
 {
@@ -144,35 +113,354 @@ void CUi::AddHit(const D2D1_RECT_F& rect, int command, int value, bool enabled, 
     m_hits.push_back(hit);
 }
 
+const CUi::IconPath& CUi::GetIconPath(IconId icon)
+{
+    IconPath& path = m_icons[icon];
+
+    if (!path.isReady)
+    {
+        const IconShape& shape = GetIconShape(icon);
+        path.isReady = true;
+        if (shape.face[0] != '\0')
+        {
+            path.face = m_canvas.CreateIconPath(shape.face);
+        }
+        if (shape.line[0] != '\0')
+        {
+            path.line = m_canvas.CreateIconPath(shape.line);
+        }
+    }
+    return path;
+}
+
 void CUi::Icon(IconId icon, float x, float y, UINT32 color, float width)
 {
-    const char* text = ICONS[icon];
-    float previousX = 0.0f;
-    float previousY = 0.0f;
-    bool started = false;
+    const IconPath& path = GetIconPath(icon);
 
-    while (*text != '\0')
+    if (path.line.Get() != nullptr)
     {
-        char* end = nullptr;
-        float px = strtof(text, &end);
-        float py = strtof(end + 1, &end);
+        m_canvas.StrokeIcon(path.line.Get(), x, y, color, width);
+    }
+}
 
-        if (started)
+void CUi::SolidIcon(IconId icon, float x, float y, UINT32 color)
+{
+    const IconPath& path = GetIconPath(icon);
+
+    if (path.face.Get() != nullptr)
+    {
+        m_canvas.FillIcon(path.face.Get(), x, y, color, 1.0f);
+    }
+}
+
+UINT32 CUi::GetTone(IconTone tone) const
+{
+    static const UINT32 bright[TONE_COUNT] = { 0x5F6B7A, 0x1F78D8, 0xC98A12, 0x2C9A4E, 0xD0402F, 0x7A4FD0, 0x12899A, 0xD8701C };
+    static const UINT32 dim[TONE_COUNT] = { 0xA9B2BD, 0x62B0FF, 0xF0BE5A, 0x6CCF8A, 0xFF8375, 0xB99CFF, 0x55D0DC, 0xFFA866 };
+    const Theme& theme = GetTheme();
+
+    if (theme.plainIcon)
+    {
+        return GetTextColor();
+    }
+    if (tone == TONE_NEUTRAL)
+    {
+        return theme.muted;
+    }
+    if (theme.dark || IsDarkTool())
+    {
+        return dim[tone];
+    }
+    return bright[tone];
+}
+
+// 점 그림은 화면 배율에 맞는 크기로 한 번 만들어 두고 쓴다
+bool CUi::DrawPixelIcon(IconId icon, float x, float y)
+{
+    float scale = m_canvas.GetScale();
+
+    if (m_pixelDevice != m_canvas.GetDeviceNumber())
+    {
+        m_pixelIcons.clear();
+        m_pixelDevice = m_canvas.GetDeviceNumber();
+    }
+
+    std::map<int, ComRef<ID2D1Bitmap>>::iterator found = m_pixelIcons.find(icon);
+    if (found == m_pixelIcons.end())
+    {
+        std::vector<UINT32> pixels;
+        int size = static_cast<int>(std::lround(PIXEL_ICON_SIZE * scale));
+        if (!GetPixelIcon(icon, size, pixels))
         {
-            m_canvas.DrawLine(x + previousX, y + previousY, x + px, y + py, color, width);
+            return false;
         }
-        previousX = px;
-        previousY = py;
-        started = true;
-        text = end;
-        if (*text == ';')
+        found = m_pixelIcons.insert(std::make_pair(static_cast<int>(icon), m_canvas.CreatePicture(pixels, size, size))).first;
+    }
+    m_canvas.DrawPicture(found->second.Get(), std::floor(x * scale) / scale, std::floor(y * scale) / scale);
+    return true;
+}
+
+// 둥근 구슬 안에 흰 화살표
+void CUi::DrawOrb(IconId icon, float x, float y, UINT32 top, UINT32 bottom, UINT32 edge)
+{
+    D2D1_RECT_F ball = D2D1::RectF(x + 0.5f, y + 0.5f, x + 15.5f, y + 15.5f);
+    float turnX = 0.0f;
+    float turnY = 0.0f;
+
+    m_canvas.FillShade(ball, 7.5f, top, bottom);
+    if (IsDarkTool())
+    {
+        // 어두운 도구 모음에서는 구슬의 윤곽이 묻히지 않게 밝은 테를 두른다
+        edge = 0xDCEBF5;
+    }
+    m_canvas.FrameRound(ball, 7.5f, edge, 1.0f);
+    if (GetTheme().iconStyle != ICON_STYLE_LUNA)
+    {
+        // 유리에 비친 빛
+        m_canvas.FillAlpha(D2D1::RectF(x + 3.0f, y + 1.5f, x + 13.0f, y + 7.5f), 4.0f, 0xFFFFFF, 0.42f);
+    }
+
+    if (icon == ICON_LEFT)
+    {
+        turnX = -1.0f;
+    }
+    else if (icon == ICON_RIGHT)
+    {
+        turnX = 1.0f;
+    }
+    else if (icon == ICON_UP)
+    {
+        turnY = -1.0f;
+    }
+    else
+    {
+        turnY = 1.0f;
+    }
+
+    float centerX = x + 8.0f;
+    float centerY = y + 8.0f;
+    float tipX = centerX + turnX * 4.0f;
+    float tipY = centerY + turnY * 4.0f;
+    m_canvas.DrawStroke(centerX - turnX * 4.0f, centerY - turnY * 4.0f, tipX, tipY, 0xFFFFFF, 2.0f, 1.0f);
+    m_canvas.DrawStroke(tipX, tipY, tipX - turnX * 3.4f - turnY * 3.4f, tipY - turnY * 3.4f - turnX * 3.4f, 0xFFFFFF, 2.0f, 1.0f);
+    m_canvas.DrawStroke(tipX, tipY, tipX - turnX * 3.4f + turnY * 3.4f, tipY - turnY * 3.4f + turnX * 3.4f, 0xFFFFFF, 2.0f, 1.0f);
+}
+
+// 화살표는 테마마다 생김새가 많이 다르므로 따로 그린다. 해당하지 않으면 false
+bool CUi::DrawArrowIcon(IconId icon, float x, float y)
+{
+    static const UINT32 START_BRIGHT = 0x388A34;
+    static const UINT32 START_DIM = 0x89D185;
+    const Theme& theme = GetTheme();
+    UINT32 green = START_BRIGHT;
+
+    if (icon != ICON_LEFT && icon != ICON_RIGHT && icon != ICON_UP && icon != ICON_DOWN && icon != ICON_LINE_LEFT && icon != ICON_LINE_RIGHT)
+    {
+        return false;
+    }
+    if (theme.dark)
+    {
+        green = START_DIM;
+    }
+
+    bool isLine = icon == ICON_LINE_LEFT || icon == ICON_LINE_RIGHT;
+    switch (theme.iconStyle)
+    {
+    case ICON_STYLE_STUDIO:
+        switch (icon)
         {
-            started = false;
+        case ICON_LEFT:
+            SolidIcon(ICON_PLAY_LEFT, x, y, green);
+            return true;
+        case ICON_RIGHT:
+            SolidIcon(ICON_PLAY_RIGHT, x, y, green);
+            return true;
+        case ICON_UP:
+            SolidIcon(ICON_PLAY_UP, x, y, green);
+            return true;
+        case ICON_DOWN:
+            SolidIcon(ICON_PLAY_DOWN, x, y, green);
+            return true;
+        case ICON_LINE_LEFT:
+            SolidIcon(ICON_PLAY_LINE_LEFT, x, y, green);
+            Icon(ICON_PLAY_LINE_LEFT, x, y, GetTextColor(), 1.3f);
+            return true;
+        default:
+            SolidIcon(ICON_PLAY_LINE_RIGHT, x, y, green);
+            Icon(ICON_PLAY_LINE_RIGHT, x, y, GetTextColor(), 1.3f);
+            return true;
         }
-        if (*text != '\0')
+    case ICON_STYLE_LUNA:
+        if (isLine)
         {
-            ++text;
+            return false;
         }
+        if (icon == ICON_LEFT || icon == ICON_RIGHT)
+        {
+            DrawOrb(icon, x, y, 0x9BE37C, 0x2C9A1B, 0x1C7010);
+        }
+        else
+        {
+            DrawOrb(icon, x, y, 0x8FC1FF, 0x2360D8, 0x173F94);
+        }
+        return true;
+    case ICON_STYLE_GLASS:
+    case ICON_STYLE_AQUA:
+        if (isLine)
+        {
+            return false;
+        }
+        if (icon == ICON_LEFT || icon == ICON_RIGHT)
+        {
+            DrawOrb(icon, x, y, 0x1E6FC4, 0x3FB4F5, 0x1A4E86);
+        }
+        else
+        {
+            DrawOrb(icon, x, y, 0x5E7C99, 0x9CC2DE, 0x3E566E);
+        }
+        return true;
+    default:
+        return false;
+    }
+}
+
+void CUi::ColorIcon(IconId icon, float x, float y, bool enabled)
+{
+    const Theme& theme = GetTheme();
+    const IconPath& path = GetIconPath(icon);
+    UINT32 tone = GetTone(GetIconShape(icon).tone);
+    UINT32 line = tone;
+    float faceAlpha = 0.22f;
+    float width = 1.2f;
+
+    if (!enabled)
+    {
+        // 95 의 누를 수 없는 그림은 바탕에 새긴 것처럼 흰 그림자가 진다
+        if (theme.bevel)
+        {
+            Icon(icon, x + 1.0f, y + 1.0f, 0xFFFFFF, 1.2f);
+            Icon(icon, x, y, 0x808080, 1.2f);
+            return;
+        }
+        Icon(icon, x, y, GetDisabledColor(), 1.2f);
+        return;
+    }
+    if (!theme.plainIcon && DrawArrowIcon(icon, x, y))
+    {
+        return;
+    }
+    if (IsDarkTool())
+    {
+        line = theme.toolText;
+        faceAlpha = 0.55f;
+    }
+
+    switch (theme.iconStyle)
+    {
+    case ICON_STYLE_PIXEL:
+        if (DrawPixelIcon(icon, x, y))
+        {
+            return;
+        }
+        line = 0x000000;
+        faceAlpha = 1.0f;
+        break;
+    case ICON_STYLE_STUDIO:
+        faceAlpha = 0.45f;
+        break;
+    case ICON_STYLE_MAC:
+        faceAlpha = 0.16f;
+        width = 1.35f;
+        break;
+    case ICON_STYLE_FLUENT:
+        line = MixColor(theme.text, theme.background, 0.15f);
+        faceAlpha = 0.42f;
+        if (path.face.Get() == nullptr)
+        {
+            line = tone;
+        }
+        break;
+    case ICON_STYLE_LUNA:
+    case ICON_STYLE_GLASS:
+    case ICON_STYLE_AQUA:
+        if (path.face.Get() != nullptr)
+        {
+            m_canvas.ShadeIcon(path.face.Get(), x, y, MixColor(tone, 0xFFFFFF, 0.82f), MixColor(tone, 0xFFFFFF, 0.18f));
+        }
+        else
+        {
+            width = 1.7f;
+        }
+        if (!IsDarkTool())
+        {
+            line = MixColor(tone, 0x000000, 0.28f);
+        }
+        Icon(icon, x, y, line, width);
+        return;
+    default:
+        break;
+    }
+    if (path.face.Get() != nullptr)
+    {
+        m_canvas.FillIcon(path.face.Get(), x, y, tone, faceAlpha);
+    }
+    Icon(icon, x, y, line, width);
+}
+
+UINT32 CUi::RowFace(const D2D1_RECT_F& rect, bool selected, bool hot)
+{
+    const Theme& theme = GetTheme();
+    D2D1_RECT_F inner = D2D1::RectF(rect.left + 4.0f, rect.top + 0.5f, rect.right - 4.0f, rect.bottom - 0.5f);
+    float corner = std::min(theme.corner, 6.0f);
+
+    if (!selected && !hot)
+    {
+        return theme.text;
+    }
+    switch (theme.captionStyle)
+    {
+    case CAPTION_CLASSIC:
+    case CAPTION_LUNA:
+        // 옛 목록은 마우스를 올려도 바뀌지 않았지만, 누를 자리를 알 수 있게 옅게만 칠한다
+        if (!selected)
+        {
+            m_canvas.FillAlpha(rect, 0.0f, theme.accent, 0.10f);
+            return theme.text;
+        }
+        m_canvas.FillRect(rect, theme.selectBack);
+        return theme.selectText;
+    case CAPTION_AERO:
+        if (selected)
+        {
+            m_canvas.FillShade(inner, 3.0f, 0xEAF4FE, 0xC4E0FC);
+            m_canvas.FrameRound(inner, 3.0f, 0x84ACDD, 1.0f);
+            return theme.text;
+        }
+        m_canvas.FillShade(inner, 3.0f, 0xFAFCFF, 0xEBF4FD);
+        m_canvas.FrameRound(inner, 3.0f, 0xB8D6FB, 1.0f);
+        return theme.text;
+    case CAPTION_AQUA:
+        if (selected)
+        {
+            m_canvas.FillShade(rect, 0.0f, 0x5C93E4, 0x2F68CB);
+            return theme.selectText;
+        }
+        m_canvas.FillAlpha(rect, 0.0f, theme.accent, 0.10f);
+        return theme.text;
+    default:
+        if (selected)
+        {
+            m_canvas.FillRound(inner, corner, theme.selectBack);
+            if (theme.iconStyle == ICON_STYLE_FLUENT)
+            {
+                // Windows 11 은 고른 줄 왼쪽에 짧은 강조 막대가 붙는다
+                float middle = (rect.top + rect.bottom) / 2.0f;
+                m_canvas.FillRound(D2D1::RectF(inner.left, middle - 6.0f, inner.left + 3.0f, middle + 6.0f), 1.5f, theme.accent);
+            }
+            return theme.selectText;
+        }
+        m_canvas.FillAlpha(inner, corner, theme.hoverBack, 0.75f);
+        return theme.text;
     }
 }
 
@@ -323,6 +611,12 @@ void CUi::DrawShade(const D2D1_RECT_F& rect, float corner, const Shade& shade, f
     m_canvas.PopRoundClip();
 }
 
+void CUi::Gloss(const D2D1_RECT_F& rect, float corner, const Shade& shade, UINT32 edge)
+{
+    DrawShade(rect, corner, shade, 1.0f);
+    m_canvas.FrameRound(rect, corner, edge, 1.0f);
+}
+
 // 빛이 왼쪽 위에서 비치는 것처럼 두 겹의 선을 두른다
 void CUi::DrawBevel(const D2D1_RECT_F& rect, bool raised)
 {
@@ -425,22 +719,22 @@ void CUi::IconButton(const D2D1_RECT_F& rect, IconId icon, int command, int valu
 {
     const Theme& theme = GetTheme();
     float corner = std::min(theme.corner, 5.0f);
-    UINT32 color = GetTextColor();
+    float x = std::floor((rect.left + rect.right) / 2.0f - 8.0f);
+    float y = std::floor((rect.top + rect.bottom) / 2.0f - 8.0f);
 
-    if (!enabled)
-    {
-        color = GetDisabledColor();
-    }
-    else if (checked)
+    if (enabled && checked)
     {
         CheckedFace(rect, corner);
-        color = theme.checkedText;
+        Icon(icon, x, y, theme.checkedText);
     }
     else
     {
-        HoverFace(rect, corner);
+        if (enabled)
+        {
+            HoverFace(rect, corner);
+        }
+        ColorIcon(icon, x, y, enabled);
     }
-    Icon(icon, std::floor((rect.left + rect.right) / 2.0f - 8.0f), std::floor((rect.top + rect.bottom) / 2.0f - 8.0f), color);
     AddHit(rect, command, value, enabled, tip);
 }
 
@@ -456,7 +750,7 @@ void CUi::ToolButton(float& x, float y, IconId icon, const std::wstring& text, i
         width = m_canvas.MeasureText(text, FONT_UI, 12.5f) + 14.0f;
         if (icon != ICON_NONE)
         {
-            width += 19.0f;
+            width += 20.0f;
         }
     }
 
@@ -478,8 +772,15 @@ void CUi::ToolButton(float& x, float y, IconId icon, const std::wstring& text, i
     float left = x + 7.0f;
     if (icon != ICON_NONE)
     {
-        Icon(icon, x + 5.0f, y + 5.0f, color);
-        left += 17.0f;
+        if (enabled && checked && theme.checkedText != theme.text)
+        {
+            Icon(icon, x + 6.0f, y + 6.0f, color);
+        }
+        else
+        {
+            ColorIcon(icon, x + 6.0f, y + 6.0f, enabled);
+        }
+        left += 19.0f;
     }
     if (!text.empty())
     {
@@ -487,34 +788,221 @@ void CUi::ToolButton(float& x, float y, IconId icon, const std::wstring& text, i
     }
     AddHit(rect, command, 0, enabled, tip);
     x += width + 1.0f;
+    ++m_openGroup.buttons;
 }
 
 void CUi::ToolSeparator(float& x, float y)
 {
-    m_canvas.DrawLine(x + 5.5f, y + 4.0f, x + 5.5f, y + TOOL_SIZE - 4.0f, GetTheme().border, 1.0f);
-    x += 11.0f;
+    const Theme& theme = GetTheme();
+
+    if (m_group >= 0 && HasToolBack())
+    {
+        EndGroup(x);
+        x += 13.0f;
+        ++m_group;
+        m_openGroup.left = x;
+        DrawToolBack(x, y);
+        return;
+    }
+    m_canvas.DrawLine(x + 6.5f, y + 4.0f, x + 6.5f, y + TOOL_SIZE - 4.0f, theme.border, 1.0f);
+    if (theme.bevel || theme.captionStyle == CAPTION_LUNA)
+    {
+        // 바탕을 파낸 것처럼 밝은 선을 하나 더 긋는다
+        m_canvas.DrawLine(x + 7.5f, y + 4.0f, x + 7.5f, y + TOOL_SIZE - 4.0f, 0xFFFFFF, 1.0f);
+    }
+    x += 13.0f;
+}
+
+// 단추 묶음을 둥근 바탕 위에 올리는 테마인지
+bool CUi::HasToolBack() const
+{
+    const Theme& theme = GetTheme();
+
+    return theme.captionStyle == CAPTION_MAC || theme.captionStyle == CAPTION_AQUA || (theme.captionStyle == CAPTION_FLAT && theme.corner >= 8.0f);
+}
+
+void CUi::ToolStart(float x, float y)
+{
+    const Theme& theme = GetTheme();
+
+    m_group = 0;
+    m_openGroup = ToolGroup();
+    m_openGroup.left = x;
+    if (HasToolBack())
+    {
+        DrawToolBack(x, y);
+        return;
+    }
+    if (theme.bevel || theme.captionStyle == CAPTION_LUNA)
+    {
+        // 옛 도구 모음 왼쪽 끝의 손잡이
+        for (float top = y + 4.0f; top < y + TOOL_SIZE - 6.0f; top += 4.0f)
+        {
+            m_canvas.FillRect(D2D1::RectF(x - 5.0f, top + 1.0f, x - 3.0f, top + 3.0f), 0xFFFFFF);
+            m_canvas.FillRect(D2D1::RectF(x - 6.0f, top, x - 4.0f, top + 2.0f), theme.border);
+        }
+    }
+}
+
+void CUi::DrawToolBack(float x, float y)
+{
+    const Theme& theme = GetTheme();
+
+    if (m_group >= static_cast<int>(m_groups.size()))
+    {
+        return;
+    }
+
+    const ToolGroup& group = m_groups[m_group];
+    if (group.buttons == 0 || std::abs(group.left - x) > 0.5f)
+    {
+        return;
+    }
+
+    D2D1_RECT_F rect = D2D1::RectF(group.left - 2.5f, y - 1.5f, group.right + 1.5f, y + TOOL_SIZE + 1.5f);
+    if (theme.captionStyle == CAPTION_AQUA)
+    {
+        DrawShade(rect, 8.0f, theme.buttonShade, 1.0f);
+        m_canvas.FrameRound(rect, 8.0f, theme.buttonEdge, 1.0f);
+        return;
+    }
+
+    UINT32 back = 0xFFFFFF;
+    float shadow = 0.07f;
+    if (theme.dark)
+    {
+        back = MixColor(theme.toolBack, 0xFFFFFF, 0.07f);
+        shadow = 0.25f;
+    }
+    else if (theme.captionStyle != CAPTION_MAC)
+    {
+        back = MixColor(theme.background, 0xFFFFFF, 0.5f);
+    }
+    m_canvas.FillAlpha(D2D1::RectF(rect.left, rect.top + 1.5f, rect.right, rect.bottom + 1.5f), 8.0f, 0x000000, shadow);
+    m_canvas.FillRound(rect, 8.0f, back);
+    m_canvas.FrameRound(rect, 8.0f, theme.border, 1.0f);
+}
+
+void CUi::EndGroup(float x)
+{
+    m_openGroup.right = x;
+    if (m_group >= static_cast<int>(m_groups.size()))
+    {
+        m_groups.resize(m_group + 1);
+    }
+
+    ToolGroup& known = m_groups[m_group];
+    if (std::abs(known.left - m_openGroup.left) > 0.5f || std::abs(known.right - x) > 0.5f || (known.buttons == 0) != (m_openGroup.buttons == 0))
+    {
+        // 묶음의 폭이 달라졌으니 바탕을 맞춰 한 번 더 그린다
+        m_canvas.RequestFrame();
+    }
+    known = m_openGroup;
+    m_openGroup = ToolGroup();
+}
+
+void CUi::ToolEnd(float x, float)
+{
+    if (HasToolBack())
+    {
+        EndGroup(x);
+    }
+    m_group = -1;
+}
+
+// 콤보 오른쪽 끝의 펼침 단추. 테마마다 가장 달라 보이는 부분이다.
+void CUi::DrawComboButton(const D2D1_RECT_F& rect, float corner, UINT32 edge)
+{
+    const Theme& theme = GetTheme();
+    float middle = (rect.top + rect.bottom) / 2.0f;
+    D2D1_RECT_F button = D2D1::RectF(rect.right - 18.0f, rect.top + 2.0f, rect.right - 2.0f, rect.bottom - 2.0f);
+
+    switch (theme.captionStyle)
+    {
+    case CAPTION_CLASSIC:
+        m_canvas.FillRect(button, theme.panel);
+        DrawBevel(button, true);
+        SolidIcon(ICON_TRIANGLE, button.left, middle - 8.0f, 0x000000);
+        return;
+    case CAPTION_LUNA:
+        button = D2D1::RectF(rect.right - 18.0f, rect.top + 1.5f, rect.right - 1.5f, rect.bottom - 1.5f);
+        m_canvas.FillShade(button, 2.0f, 0xE6EEFC, 0xAEC8F7);
+        m_canvas.FrameRound(button, 2.0f, 0xB4C8EE, 1.0f);
+        Icon(ICON_CHEVRON_DOWN, button.left + 0.5f, middle - 8.5f, 0x4D6185, 2.0f);
+        return;
+    case CAPTION_AERO:
+        SolidIcon(ICON_TRIANGLE, rect.right - 19.0f, middle - 8.0f, 0x333333);
+        return;
+    case CAPTION_AQUA:
+        m_canvas.PushClip(D2D1::RectF(rect.right - 20.0f, rect.top, rect.right, rect.bottom));
+        DrawShade(rect, corner, theme.primaryShade, 1.0f);
+        m_canvas.PopClip();
+        m_canvas.FillRect(D2D1::RectF(rect.right - 20.0f, rect.top + 1.0f, rect.right - 19.0f, rect.bottom - 1.0f), theme.primaryEdge);
+        m_canvas.FrameRound(rect, corner, edge, 1.0f);
+        Icon(ICON_CHEVRON_BOTH, rect.right - 18.5f, middle - 8.0f, 0x10304F, 1.7f);
+        return;
+    case CAPTION_MAC:
+        button = D2D1::RectF(rect.right - 20.0f, rect.top + 3.0f, rect.right - 3.0f, rect.bottom - 3.0f);
+        m_canvas.FillRound(button, 4.5f, theme.accent);
+        Icon(ICON_CHEVRON_BOTH, button.left + 0.5f, middle - 8.0f, 0xFFFFFF, 1.6f);
+        return;
+    default:
+        Icon(ICON_CHEVRON_DOWN, rect.right - 19.0f, middle - 8.5f, theme.muted);
+        return;
+    }
 }
 
 void CUi::Combo(const D2D1_RECT_F& rect, const std::wstring& text, int command, int value, const std::wstring& tip)
 {
     const Theme& theme = GetTheme();
-    float corner = std::min(theme.corner, 4.0f);
+    float corner = std::min(theme.corner, 6.0f);
     UINT32 edge = theme.border;
+    UINT32 back = theme.panel;
 
+    if (theme.captionStyle == CAPTION_LUNA)
+    {
+        edge = 0x7F9DB9;
+        back = 0xFFFFFF;
+        corner = 0.0f;
+    }
+    if (theme.captionStyle == CAPTION_AERO)
+    {
+        edge = 0x8E9BAA;
+    }
     if (IsHot(rect))
     {
         edge = theme.accent;
     }
-
-    UINT32 back = theme.panel;
     if (theme.bevel)
     {
         back = theme.background;
     }
-    Field(rect, corner, back, edge);
+    if (theme.captionStyle == CAPTION_AERO || theme.captionStyle == CAPTION_AQUA)
+    {
+        DrawShade(rect, corner, theme.buttonShade, 1.0f);
+        if (theme.captionStyle == CAPTION_AERO && IsHot(rect))
+        {
+            DrawShade(rect, corner, theme.hoverShade, 1.0f);
+        }
+        m_canvas.FrameRound(rect, corner, edge, 1.0f);
+    }
+    else
+    {
+        if (theme.captionStyle == CAPTION_MAC)
+        {
+            back = 0xFFFFFF;
+            if (theme.dark)
+            {
+                back = 0x4A4A4D;
+            }
+            edge = theme.border;
+            m_canvas.FillAlpha(D2D1::RectF(rect.left, rect.top + 1.0f, rect.right, rect.bottom + 1.0f), corner, 0x000000, 0.10f);
+        }
+        Field(rect, corner, back, edge);
+    }
+    DrawComboButton(rect, corner, edge);
     DrawRipple(rect, corner);
-    m_canvas.DrawText(text, D2D1::RectF(rect.left + 8.0f, rect.top, rect.right - 20.0f, rect.bottom), FONT_UI, 12.5f, TEXT_LEFT, theme.text);
-    Icon(ICON_CHEVRON_DOWN, rect.right - 19.0f, (rect.top + rect.bottom) / 2.0f - 8.5f, theme.muted);
+    m_canvas.DrawText(text, D2D1::RectF(rect.left + 9.0f, rect.top, rect.right - 21.0f, rect.bottom), FONT_UI, 12.5f, TEXT_LEFT, theme.text);
     AddHit(rect, command, value, true, tip);
 }
 
@@ -564,6 +1052,20 @@ void CUi::TextButton(const D2D1_RECT_F& rect, const std::wstring& text, int comm
     }
     else
     {
+        if (theme.captionStyle == CAPTION_MAC)
+        {
+            UINT32 back = 0xFFFFFF;
+            if (theme.dark)
+            {
+                back = 0x4A4A4D;
+            }
+            m_canvas.FillAlpha(D2D1::RectF(rect.left, rect.top + 1.0f, rect.right, rect.bottom + 1.0f), corner, 0x000000, 0.10f);
+            m_canvas.FillRound(rect, corner, back);
+        }
+        else if (theme.buttonBack != NO_COLOR)
+        {
+            m_canvas.FillRound(rect, corner, theme.buttonBack);
+        }
         if (enabled)
         {
             HoverFace(rect, corner);
@@ -586,7 +1088,41 @@ void CUi::CheckBox(float x, float y, const std::wstring& text, bool checked, int
     {
         edge = theme.accent;
     }
-    if (checked)
+    if (theme.bevel || theme.captionStyle == CAPTION_LUNA || theme.captionStyle == CAPTION_AERO)
+    {
+        // 옛 Windows 의 체크칸은 켜져도 바탕이 희고 표시만 생긴다
+        UINT32 mark = 0x000000;
+        box = D2D1::RectF(x + 1.0f, y + 4.0f, x + 15.0f, y + 18.0f);
+        if (theme.captionStyle == CAPTION_LUNA)
+        {
+            mark = 0x21A121;
+            edge = 0x1C5180;
+        }
+        if (theme.captionStyle == CAPTION_AERO)
+        {
+            mark = 0x4A5F97;
+        }
+        Field(box, 0.0f, 0xFFFFFF, edge);
+        if (checked)
+        {
+            Icon(ICON_CHECK, x, y + 3.0f, mark, 2.2f);
+        }
+    }
+    else if (theme.captionStyle == CAPTION_AQUA)
+    {
+        const Shade* shade = &theme.buttonShade;
+        if (checked)
+        {
+            shade = &theme.primaryShade;
+        }
+        DrawShade(box, corner, *shade, 1.0f);
+        m_canvas.FrameRound(box, corner, theme.buttonEdge, 1.0f);
+        if (checked)
+        {
+            Icon(ICON_CHECK, x, y + 3.0f, 0x10304F, 2.2f);
+        }
+    }
+    else if (checked)
     {
         m_canvas.FillRound(box, corner, theme.accent);
         Icon(ICON_CHECK, x, y + 3.0f, theme.accentText, 1.8f);
@@ -741,6 +1277,11 @@ void CGrid::Draw(CUi& ui, const D2D1_RECT_F& rect, int command)
         canvas.RequestFrame();
     }
 
+    if (rect.bottom <= rect.top || rect.right <= rect.left)
+    {
+        return;
+    }
+
     float rest = std::max(60.0f, rect.right - rect.left - GRID_BAR - fixed);
     for (const GridColumn& column : columns)
     {
@@ -784,17 +1325,11 @@ void CGrid::Draw(CUi& ui, const D2D1_RECT_F& rect, int command)
         {
             break;
         }
-        if (static_cast<int>(i) == selected)
-        {
-            canvas.FillRect(line, theme.selectBack);
-        }
-        else if (ui.IsHot(line) && !row.isTitle)
-        {
-            canvas.FillRect(line, theme.bar);
-        }
+        bool isSelected = static_cast<int>(i) == selected;
+        UINT32 front = ui.RowFace(line, isSelected, ui.IsHot(line) && !row.isTitle);
         if (row.mark != NO_COLOR)
         {
-            canvas.FillRect(D2D1::RectF(rect.left + 2.0f, y + 4.0f, rect.left + 5.0f, y + GRID_ROW - 4.0f), row.mark);
+            canvas.FillRound(D2D1::RectF(rect.left + 2.0f, y + 4.0f, rect.left + 5.0f, y + GRID_ROW - 4.0f), std::min(theme.corner, 1.5f), row.mark);
         }
         for (size_t c = 0; c < columns.size() && c < row.cells.size(); ++c)
         {
@@ -818,11 +1353,33 @@ void CGrid::Draw(CUi& ui, const D2D1_RECT_F& rect, int command)
                 color = theme.accent;
             }
 
+            // 진한 바탕의 고른 줄에서는 모든 칸을 같은 색으로 쓴다
+            if (front != theme.text)
+            {
+                color = front;
+            }
+
             // 뒤 칸이 모두 비었으면 그 자리까지 쓴다
             size_t end = c + 1;
             while (end < columns.size() && end < row.cells.size() && row.cells[end].empty())
             {
                 ++end;
+            }
+            if (c == 0 && row.icon != ICON_NONE)
+            {
+                const float SPACE = 4.0f;
+                size_t start = std::min(row.cells[0].find_first_not_of(L' '), row.cells[0].size());
+                float iconLeft = lefts[0] + 7.0f + start * SPACE;
+                if (front != theme.text)
+                {
+                    ui.Icon(row.icon, iconLeft, y + 3.0f, front);
+                }
+                else
+                {
+                    ui.ColorIcon(row.icon, iconLeft, y + 3.0f);
+                }
+                canvas.DrawText(row.cells[0].substr(start), D2D1::RectF(iconLeft + 21.0f, y, lefts[end] - 4.0f, y + GRID_ROW), font, 12.0f, TEXT_LEFT, color);
+                continue;
             }
             canvas.DrawText(row.cells[c], D2D1::RectF(lefts[c] + 8.0f, y, lefts[end] - 4.0f, y + GRID_ROW), font, 12.0f, TEXT_LEFT, color);
         }

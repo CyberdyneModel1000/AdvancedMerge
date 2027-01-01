@@ -4,56 +4,109 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 static const wchar_t LOGO_TEXT[] = L"AdvancedMerge";
 static const float PI = 3.14159265f;
 
-// 장면이 바뀌는 때(초)
-static const float TIME_GATHER = 2.4f;
-static const float TIME_BURST = 4.3f;
-static const float TIME_FORMED = 5.7f;
-static const float TIME_LEAVE = 14.0f;
-static const float TIME_END = 15.6f;
+// 장면의 좌표로 적은 편집기 창의 크기
+static const float LINE_HEIGHT = 18.4f;
+static const float BAR_HEIGHT = 8.2f;
+static const float CHAR_WIDTH = 8.0f;
+static const float HEAD_HEIGHT = 34.0f;
+static const float GUTTER = 42.0f;
+static const float WINDOW_WIDTH = 57.0f * CHAR_WIDTH + 68.0f;
+static const float SCENE_WIDTH = 1240.0f;
+static const float SCENE_HEIGHT = 600.0f;
+static const float TITLE_WIDTH = 1040.0f;
+static const int ROW_COUNT = 27;
 
-// 양쪽에서 흘러오는 코드 조각의 수와, 그 가운데 글자로 그리는 것의 간격
-static const int PIECE_COUNT = 620;
-static const int WORD_STEP = 17;
+// 제목 글자를 가로로 나눈 결의 수. 코드 줄이 이 결로 모인다.
+static const int GRAIN_COUNT = 10;
 
-struct LogoColors
+// 장면이 바뀌는 때(초). 다가가기, 끼어들기, 모이기, 글자가 됨
+static const float TIME_MEET = 2.9f;
+static const float TIME_OPEN = 3.75f;
+static const float ROW_DELAY = 0.075f;
+static const float TIME_DONE = TIME_OPEN + ROW_COUNT * ROW_DELAY + 0.7f;
+static const float TIME_OUT = TIME_DONE + 0.7f;
+static const float TIME_TITLE = TIME_OUT + 1.35f;
+
+// 빛이 글자를 두 번 지나간 뒤에 쉰다
+static const float TIME_REST = TIME_TITLE + 6.6f;
+static const double REST_LENGTH = 25000.0;
+
+enum BarKind
 {
-    UINT32 left = 0;
-    UINT32 right = 0;
-    UINT32 merged = 0;
-    float strength = 1.0f;
+    BAR_TEXT,
+    BAR_KEYWORD,
+    BAR_TYPE,
+    BAR_STRING,
+    BAR_NUMBER,
+    BAR_COMMENT,
+    BAR_FUNCTION,
+    BAR_MARK
 };
 
-// 밝은 테마에서는 맑고 밝은 색을, 어두운 테마에서는 가라앉은 색을 쓴다
-static LogoColors GetLogoColors(const Theme& theme)
+struct CodeLine
 {
-    LogoColors colors;
+    wchar_t tag;
 
-    if (theme.dark)
-    {
-        colors.left = 0xC9743C;
-        colors.right = 0x3A86CC;
-        colors.merged = 0x8E78D8;
-        colors.strength = 0.80f;
-    }
-    else
-    {
-        colors.left = 0xFF9A52;
-        colors.right = 0x3BA4FA;
-        colors.merged = 0x9A7BFF;
-        colors.strength = 0.95f;
-    }
-    return colors;
-}
+    // 왼쪽 파일, 오른쪽 파일, 합친 결과의 막대. "시작 끝 종류" 가 이어진다.
+    const char* left;
+    const char* right;
+    const char* merged;
+};
 
-// 0 과 1 사이에서 부드럽게 시작하고 부드럽게 멈춘다
+// MergeEngine.cpp 에 있을 법한 코드 한 조각을 막대로 바꾼 것
+static const CodeLine CODE[ROW_COUNT] =
+{
+    { L'=', "0 8 1 9 24 3", "0 8 1 9 24 3", "0 8 1 9 24 3" },
+    { L'=', "", "", "" },
+    { L'=', "0 2 5 3 5 5 6 14 5 15 19 5 20 24 5 25 31 5 32 38 5", "0 2 5 3 5 5 6 14 5 15 19 5 20 24 5 25 31 5 32 38 5", "0 2 5 3 5 5 6 14 5 15 19 5 20 24 5 25 31 5 32 38 5" },
+    { L'=', "0 4 1 5 19 2 19 25 6 25 35 2 36 41 0 42 52 2 53 59 0", "0 4 1 5 19 2 19 25 6 25 35 2 36 41 0 42 52 2 53 59 0", "0 4 1 5 19 2 19 25 6 25 35 2 36 41 0 42 52 2 53 59 0" },
+    { L'=', "0 1 7", "0 1 7", "0 1 7" },
+    { L'L', "4 9 2 9 19 2 20 26 6 26 34 0", "", "4 9 2 9 19 2 20 26 6 26 34 0" },
+    { L'=', "4 8 1 9 15 0 16 17 7 18 25 0 25 33 6 33 38 0 39 46 0", "4 8 1 9 15 0 16 17 7 18 25 0 25 33 6 33 38 0 39 46 0", "4 8 1 9 15 0 16 17 7 18 25 0 25 33 6 33 38 0 39 46 0" },
+    { L'*', "4 10 1 11 16 0 17 18 7 19 21 4", "4 10 1 11 16 0 17 18 7 19 26 0 26 30 6 30 33 7", "4 10 1 11 16 0 17 18 7 19 26 0 26 30 6 30 33 7" },
+    { L'=', "", "", "" },
+    { L'=', "4 7 1 8 14 7 15 25 2 26 31 0 32 33 7 34 41 0", "4 7 1 8 14 7 15 25 2 26 31 0 32 33 7 34 41 0", "4 7 1 8 14 7 15 25 2 26 31 0 32 33 7 34 41 0" },
+    { L'=', "4 5 7", "4 5 7", "4 5 7" },
+    { L'R', "", "8 10 1 11 18 7 18 22 0 23 25 7 26 36 2", "8 10 1 11 18 7 18 22 0 23 25 7 26 36 2" },
+    { L'R', "", "8 9 7", "8 9 7" },
+    { L'R', "", "12 21 0 21 28 6 28 33 0 34 41 0", "12 21 0 21 28 6 28 33 0 34 41 0" },
+    { L'R', "", "12 21 1", "12 21 1" },
+    { L'R', "", "8 9 7", "8 9 7" },
+    { L'L', "8 10 1 11 23 7 23 30 0", "", "8 10 1 11 23 7 23 30 0" },
+    { L'L', "8 9 7", "", "8 9 7" },
+    { L'L', "12 24 0 24 34 6 34 41 0", "", "12 24 0 24 34 6 34 41 0" },
+    { L'L', "12 18 1 19 25 1", "", "12 18 1 19 25 1" },
+    { L'L', "8 9 7", "", "8 9 7" },
+    { L'*', "8 14 6 14 20 0 21 32 2", "8 14 6 14 20 0 21 33 2", "8 14 6 14 20 0 21 28 6 28 33 0 33 36 7" },
+    { L'=', "4 5 7", "4 5 7", "4 5 7" },
+    { L'R', "", "4 13 0 13 26 6 26 31 0 31 41 0", "4 13 0 13 26 6 26 31 0 31 41 0" },
+    { L'L', "4 10 0 10 17 6 17 24 3 25 28 3 29 37 3 38 45 0", "", "4 10 0 10 17 6 17 24 3 25 28 3 29 37 3 38 45 0" },
+    { L'=', "4 10 1 11 20 0 20 24 6 24 27 7", "4 10 1 11 20 0 20 24 6 24 27 7", "4 10 1 11 20 0 20 24 6 24 27 7" },
+    { L'=', "0 1 7", "0 1 7", "0 1 7" }
+};
+
 static float Smooth(float ratio)
 {
     ratio = std::clamp(ratio, 0.0f, 1.0f);
     return ratio * ratio * (3.0f - 2.0f * ratio);
+}
+
+// Smooth 보다 더 천천히 시작하고 더 천천히 멈춘다
+static float Soft(float ratio)
+{
+    ratio = std::clamp(ratio, 0.0f, 1.0f);
+    return ratio * ratio * ratio * (ratio * (6.0f * ratio - 15.0f) + 10.0f);
+}
+
+static float OutCubic(float ratio)
+{
+    float rest = 1.0f - std::clamp(ratio, 0.0f, 1.0f);
+    return 1.0f - rest * rest * rest;
 }
 
 static float Mix(float from, float to, float ratio)
@@ -61,333 +114,543 @@ static float Mix(float from, float to, float ratio)
     return from + (to - from) * ratio;
 }
 
-static UINT32 MixColor(UINT32 from, UINT32 to, float ratio)
+// time 이 from 에서 to 까지 가는 동안 0 에서 1 이 된다
+static float Segment(float time, float from, float to)
 {
-    // 색을 촘촘하게 나누면 붓이 끝없이 늘어난다. 열여섯 단계면 눈으로 구분되지 않는다.
-    int step = static_cast<int>(std::clamp(ratio, 0.0f, 1.0f) * 16.0f + 0.5f);
-    UINT32 result = 0;
-
-    for (int shift = 0; shift <= 16; shift += 8)
-    {
-        int a = (from >> shift) & 0xFF;
-        int b = (to >> shift) & 0xFF;
-        result |= static_cast<UINT32>(a + (b - a) * step / 16) << shift;
-    }
-    return result;
+    return std::clamp((time - from) / (to - from), 0.0f, 1.0f);
 }
 
-// 언제 그려도 같은 모습이 나오도록 직접 만든 난수를 쓴다
-static float NextRandom(UINT32& seed)
+// 끝에서 살짝 넘어갔다가 돌아온다. damp 가 작을수록, speed 가 클수록 많이 튕긴다.
+static float Spring(float seconds, float damp, float speed)
 {
-    seed = seed * 1664525u + 1013904223u;
-    return ((seed >> 8) & 0xFFFF) / 65535.0f;
+    if (seconds <= 0.0f)
+    {
+        return 0.0f;
+    }
+    return 1.0f - std::exp(-damp * seconds) * (std::cos(speed * seconds) + damp / speed * std::sin(speed * seconds));
+}
+
+struct LogoColors
+{
+    UINT32 left = 0;
+    UINT32 right = 0;
+    UINT32 merged = 0;
+};
+
+static LogoColors GetLogoColors(const Theme& theme)
+{
+    LogoColors colors;
+
+    colors.left = 0xF0803C;
+    colors.right = 0x2F8FF0;
+    colors.merged = 0x7F66F0;
+    if (theme.dark)
+    {
+        colors.left = 0xFF9A5C;
+        colors.right = 0x4EA8FF;
+        colors.merged = 0x9D86FF;
+    }
+    if (theme.plainIcon)
+    {
+        // 색 수가 적은 테마에서는 그 테마의 색만 쓴다
+        colors.left = theme.muted;
+        colors.right = theme.accent;
+        colors.merged = MixColor(theme.muted, theme.accent, 0.5f);
+    }
+    return colors;
 }
 
 CLogoScene::CLogoScene(CCanvas& canvas, const Settings& settings) : m_canvas(canvas), m_settings(settings)
 {
 }
 
-void CLogoScene::Restart()
+void CLogoScene::BuildRows()
 {
-    m_time = 0.0f;
+    int rightCount = 0;
+
+    for (const CodeLine& line : CODE)
+    {
+        Row row;
+        const char* texts[] = { line.left, line.right, line.merged };
+        std::vector<Bar>* lists[] = { &row.left, &row.right, &row.merged };
+
+        row.tag = line.tag;
+        if (line.tag != L'R')
+        {
+            row.leftLine = m_leftCount;
+            ++m_leftCount;
+        }
+        if (line.tag != L'L')
+        {
+            row.rightLine = rightCount;
+            ++rightCount;
+        }
+        for (int i = 0; i < 3; ++i)
+        {
+            char* next = const_cast<char*>(texts[i]);
+            while (*next != '\0')
+            {
+                Bar bar;
+                bar.from = strtof(next, &next);
+                bar.to = strtof(next, &next);
+                bar.kind = strtol(next, &next, 10);
+                lists[i]->push_back(bar);
+            }
+        }
+        m_rows.push_back(row);
+    }
 }
 
-// 글자 모양을 만들고, 그 안쪽을 고르게 덮는 점을 골라 조각마다 하나씩 나눠 준다
-void CLogoScene::Build(float size)
+void CLogoScene::BuildTitle(float width)
 {
-    static const wchar_t* const words[] =
-    {
-        L"if (left)", L"return", L"{", L"}", L"int", L"++", L"class", L"+ line", L"- line", L"void", L"for (;;)", L"==", L"diff", L"#include", L"auto", L"merge();"
-    };
-    std::vector<D2D1_POINT_2F> points;
-    UINT32 seed = 20270101;
+    const float SAMPLE = 60.0f;
 
-    m_size = size;
-    m_pieces.clear();
-    m_shape = m_canvas.CreateTextShape(LOGO_TEXT, size, m_width, m_height);
-    if (m_shape.Get() == nullptr)
+    // 먼저 작게 만들어 폭을 재고, 원하는 폭이 되는 크기로 다시 만든다
+    m_wanted = width;
+    m_canvas.CreateTextShape(LOGO_TEXT, SAMPLE, m_width, m_height);
+    if (m_width <= 0.0f)
+    {
+        return;
+    }
+    m_size = SAMPLE * width / m_width;
+    m_shape = m_canvas.CreateTextShape(LOGO_TEXT, m_size, m_width, m_height);
+}
+
+D2D1_RECT_F CLogoScene::ToScreen(float x, float y, float width, float height) const
+{
+    float left = m_centerX + x * m_scale;
+    float top = m_centerY + y * m_scale;
+
+    return D2D1::RectF(left, top, left + width * m_scale, top + height * m_scale);
+}
+
+UINT32 CLogoScene::GetCodeColor(int kind) const
+{
+    const Theme& theme = m_settings.GetTheme();
+
+    switch (kind)
+    {
+    case BAR_KEYWORD:
+        return theme.keyword;
+    case BAR_TYPE:
+        return theme.type;
+    case BAR_STRING:
+        return theme.string;
+    case BAR_NUMBER:
+        return theme.number;
+    case BAR_COMMENT:
+        return theme.comment;
+    case BAR_FUNCTION:
+        return theme.function;
+    case BAR_MARK:
+        return theme.muted;
+    default:
+        return MixColor(theme.text, theme.background, 0.15f);
+    }
+}
+
+// 제목의 왼쪽 끝(-1)에서 오른쪽 끝(1)까지의 색
+UINT32 CLogoScene::GetAcross(float position) const
+{
+    LogoColors colors = GetLogoColors(m_settings.GetTheme());
+
+    if (position < 0.0f)
+    {
+        return MixColor(colors.merged, colors.left, -position);
+    }
+    return MixColor(colors.merged, colors.right, position);
+}
+
+// 끼어들 자리가 벌어진 정도. 줄마다 조금씩 늦게 시작해 물결처럼 열린다.
+float CLogoScene::GetOpening(int row, float time) const
+{
+    return Spring(time - TIME_OPEN - row * ROW_DELAY, 6.5f, 8.5f);
+}
+
+// 줄은 제 파일의 자리(line)에서 합친 뒤의 자리(row)로 옮겨 간다
+float CLogoScene::GetRowY(const Frame& frame, int row, int line) const
+{
+    float place = Mix(static_cast<float>(line), static_cast<float>(row), GetOpening(row, frame.time));
+
+    return frame.top + HEAD_HEIGHT + 9.0f + LINE_HEIGHT * (place + 0.5f);
+}
+
+// 둥근 모서리, 창 단추, 이름만 있는 담백한 편집기 창
+void CLogoScene::DrawWindow(float x, float y, float width, float height, const std::wstring& name, float alpha)
+{
+    static const UINT32 LIGHTS[] = { 0xFF5F57, 0xFEBC2E, 0x28C840 };
+    const Theme& theme = m_settings.GetTheme();
+    float corner = 11.0f * m_scale;
+    float shade = 0.012f;
+    D2D1_RECT_F rect = ToScreen(x, y, width, height);
+    D2D1_RECT_F head = ToScreen(x, y, width, HEAD_HEIGHT);
+
+    if (alpha <= 0.005f)
+    {
+        return;
+    }
+    if (theme.dark)
+    {
+        shade = 0.035f;
+    }
+
+    // 흐릿한 그림자 대신 옅은 둥근 네모를 여러 겹 겹친다
+    for (float spread = 26.0f; spread >= 2.0f; spread -= 4.0f)
+    {
+        float grow = spread * m_scale;
+        float drop = 14.0f * m_scale;
+        m_canvas.FillAlpha(D2D1::RectF(rect.left - grow, rect.top - grow + drop, rect.right + grow, rect.bottom + grow + drop), corner + grow, 0x000000, shade * alpha);
+    }
+    m_canvas.FillAlpha(rect, corner, theme.background, alpha);
+
+    // 머리 부분은 위쪽만 둥글어야 하므로 아래로 더 큰 네모를 그리고 잘라 낸다
+    m_canvas.PushClip(head);
+    m_canvas.FillAlpha(D2D1::RectF(head.left, head.top, head.right, head.bottom + corner * 2.0f), corner, theme.bar, alpha);
+    m_canvas.PopClip();
+    m_canvas.FillAlpha(D2D1::RectF(head.left, head.bottom - 1.0f, head.right, head.bottom), 0.0f, theme.border, alpha);
+    for (int i = 0; i < 3; ++i)
+    {
+        m_canvas.FillCircle(m_centerX + (x + 20.0f + i * 19.0f) * m_scale, (head.top + head.bottom) / 2.0f, 5.6f * m_scale, LIGHTS[i], alpha);
+    }
+
+    float size = std::max(9.0f, std::round(12.5f * m_scale));
+    float textWidth = m_canvas.MeasureText(name, FONT_UI, size);
+    m_canvas.DrawFaded(name, (head.left + head.right - textWidth) / 2.0f, (head.top + head.bottom) / 2.0f - size * 0.7f, FONT_UI, size, theme.muted, alpha);
+    m_canvas.FrameAlpha(rect, corner, theme.border, 1.0f, alpha);
+}
+
+void CLogoScene::DrawBars(const std::vector<Bar>& bars, float x, float y, float alpha, float grow)
+{
+    float end = 0.0f;
+    float strength = 0.62f;
+
+    if (alpha <= 0.01f || bars.empty())
+    {
+        return;
+    }
+    if (m_settings.GetTheme().dark)
+    {
+        strength = 0.70f;
+    }
+    end = bars.back().to * grow;
+    for (const Bar& bar : bars)
+    {
+        if (bar.from > end)
+        {
+            break;
+        }
+
+        float to = std::min(end, bar.to);
+        float width = std::max(1.0f, (to - bar.from) * CHAR_WIDTH - 1.6f);
+        D2D1_RECT_F rect = ToScreen(x + bar.from * CHAR_WIDTH, y - BAR_HEIGHT / 2.0f, width, BAR_HEIGHT);
+        m_canvas.FillAlpha(rect, BAR_HEIGHT * 0.38f * m_scale, GetCodeColor(bar.kind), strength * alpha);
+    }
+}
+
+// 고친 줄의 바탕과 왼쪽 끝의 짙은 띠
+void CLogoScene::DrawBand(float x, float y, float width, UINT32 color, float alpha)
+{
+    if (alpha <= 0.01f)
+    {
+        return;
+    }
+    m_canvas.FillAlpha(ToScreen(x, y - LINE_HEIGHT / 2.0f, width, LINE_HEIGHT), 0.0f, color, alpha);
+    m_canvas.FillAlpha(ToScreen(x, y - LINE_HEIGHT / 2.0f, 2.5f, LINE_HEIGHT), 0.0f, color, std::min(1.0f, alpha * 4.2f));
+}
+
+void CLogoScene::DrawNumber(float x, float y, int number, float alpha)
+{
+    float size = std::max(7.0f, std::round(10.0f * m_scale));
+    std::wstring text = std::to_wstring(number);
+
+    if (alpha <= 0.01f)
+    {
+        return;
+    }
+    float width = m_canvas.MeasureText(text, FONT_CODE, size);
+    m_canvas.DrawFaded(text, m_centerX + x * m_scale - width, m_centerY + y * m_scale - size * 0.7f, FONT_CODE, size, m_settings.GetTheme().lineNumber, alpha);
+}
+
+void CLogoScene::DrawSide(const Frame& frame, bool isRight)
+{
+    LogoColors colors = GetLogoColors(m_settings.GetTheme());
+    float start = 0.15f;
+    float x = Mix(-300.0f, 0.0f, frame.meeting);
+    float shown = 1.0f;
+    UINT32 color = colors.left;
+    std::wstring name = L"MergeEngine.cpp (내 PC)";
+    float band = 0.15f;
+
+    if (isRight)
+    {
+        start = 0.27f;
+        x = -x;
+        shown = 1.0f - frame.joined;
+        color = colors.right;
+        name = L"MergeEngine.cpp (서버)";
+    }
+    if (frame.joined > 0.5f)
+    {
+        name = L"MergeEngine.cpp";
+    }
+    if (m_settings.GetTheme().dark)
+    {
+        band = 0.13f;
+    }
+
+    // 처음에는 아래에서 살짝 떠오르며 나타난다
+    float enter = Spring(frame.time - start, 6.5f, 7.0f);
+    float alpha = std::clamp(enter * 1.4f, 0.0f, 1.0f);
+    float drop = (1.0f - enter) * 46.0f;
+    x -= frame.width / 2.0f;
+    DrawWindow(x, frame.top + drop, frame.width, frame.height, name, alpha * (1.0f - frame.leave) * shown);
+
+    m_canvas.PushClip(ToScreen(x - 40.0f, frame.top + drop, frame.width + 80.0f, frame.height));
+    for (int i = 0; i < ROW_COUNT && frame.time < TIME_OUT; ++i)
+    {
+        const Row& row = m_rows[i];
+        int line = row.leftLine;
+        const std::vector<Bar>* bars = &row.left;
+        if (isRight)
+        {
+            line = row.rightLine;
+            bars = &row.right;
+        }
+        if (line < 0)
+        {
+            continue;
+        }
+
+        float y = GetRowY(frame, i, line) + drop;
+        float begin = TIME_OPEN + i * ROW_DELAY;
+        float typed = OutCubic(Segment(frame.time, 0.55f + line * 0.03f, 1.15f + line * 0.03f));
+        float lit = Smooth(Segment(frame.time, 1.5f + line * 0.03f, 1.9f + line * 0.03f));
+        float barAlpha = alpha * shown;
+        float bandAlpha = band * lit * frame.calm * alpha;
+
+        // 양쪽이 다르게 고친 줄은 합친 줄에 자리를 내주고 사라진다
+        if (row.tag == L'*')
+        {
+            barAlpha = alpha * (1.0f - Smooth(Segment(frame.time, begin, begin + 0.35f)));
+            bandAlpha *= 1.0f - Smooth(Segment(frame.time, begin + 0.2f, begin + 0.6f));
+        }
+        else if (row.tag != L'=')
+        {
+            barAlpha = alpha;
+        }
+        if (row.tag != L'=')
+        {
+            DrawBand(x + 1.0f, y, frame.width - 2.0f, color, bandAlpha);
+        }
+        if (isRight || frame.time < TIME_OPEN)
+        {
+            DrawNumber(x + GUTTER - 12.0f, y, line + 1, alpha * typed * shown);
+        }
+        DrawBars(*bars, x + GUTTER, y, barAlpha * typed, typed);
+    }
+    m_canvas.PopClip();
+}
+
+// 오른쪽 창이 사라진 뒤, 거기서 온 줄이 옆에서 밀려 들어와 자리를 잡는다
+void CLogoScene::DrawInserted(const Frame& frame)
+{
+    LogoColors colors = GetLogoColors(m_settings.GetTheme());
+    float x = -frame.width / 2.0f;
+
+    m_canvas.PushClip(ToScreen(x - 40.0f, frame.top, frame.width + 120.0f, frame.height));
+    for (int i = 0; i < ROW_COUNT; ++i)
+    {
+        const Row& row = m_rows[i];
+        float begin = TIME_OPEN + i * ROW_DELAY;
+        float shown = Smooth(Segment(frame.time, begin + 0.15f, begin + 0.5f));
+        int line = row.leftLine;
+
+        if (line < 0)
+        {
+            line = row.rightLine;
+        }
+        float y = GetRowY(frame, i, line);
+        if (row.tag == L'R' && frame.joined >= 1.0f)
+        {
+            float opening = GetOpening(i, frame.time);
+            float alpha = Mix(0.12f, 1.0f, Smooth(opening * 1.1f));
+            DrawBand(x + 1.0f, y, frame.width - 2.0f, colors.right, 0.14f * frame.calm * alpha);
+            DrawBars(row.right, x + GUTTER + (1.0f - opening) * 46.0f, y, alpha, 1.0f);
+        }
+        DrawNumber(x + GUTTER - 12.0f, y, i + 1, shown);
+        if (row.tag == L'*')
+        {
+            DrawBand(x + 1.0f, y, frame.width - 2.0f, colors.merged, 0.17f * shown * frame.calm);
+            DrawBars(row.merged, x + GUTTER, y, shown, 1.0f);
+        }
+    }
+    m_canvas.PopClip();
+}
+
+// 다 합쳐진 결과를 위에서 아래로 한 번 훑는 빛
+void CLogoScene::DrawSweep(const Frame& frame)
+{
+    const int SLICES = 12;
+    const float TAIL = 90.0f;
+    float ratio = Segment(frame.time, TIME_DONE - 0.1f, TIME_DONE + 0.75f);
+    UINT32 color = GetLogoColors(m_settings.GetTheme()).merged;
+
+    if (ratio <= 0.0f || ratio >= 1.0f)
     {
         return;
     }
 
-    // 점이 조각 수보다 넉넉해질 때까지 간격을 좁힌다
-    float step = size / 7.0f;
-    while (points.size() < static_cast<size_t>(PIECE_COUNT) && step > 1.0f)
+    float x = -frame.width / 2.0f;
+    float y = Mix(frame.top + HEAD_HEIGHT, frame.top + frame.height, Smooth(ratio));
+    m_canvas.PushClip(ToScreen(x, frame.top + HEAD_HEIGHT, frame.width, frame.height - HEAD_HEIGHT));
+    for (int i = 0; i < SLICES; ++i)
     {
-        points.clear();
-        for (float y = -m_height; y < m_height * 0.4f; y += step)
-        {
-            for (float x = 0.0f; x < m_width; x += step)
-            {
-                BOOL inside = FALSE;
-                m_shape->FillContainsPoint(D2D1::Point2F(x, y), nullptr, &inside);
-                if (inside)
-                {
-                    points.push_back(D2D1::Point2F(x, y));
-                }
-            }
-        }
-        step *= 0.88f;
+        float step = TAIL / SLICES;
+        m_canvas.FillAlpha(ToScreen(x, y - TAIL + i * step, frame.width, step), 0.0f, color, 0.17f * (i + 1) / SLICES);
     }
-
-    for (int i = 0; i < PIECE_COUNT && !points.empty(); ++i)
-    {
-        Piece piece;
-
-        // 양쪽 모두 코드처럼 보이도록 줄을 맞추고, 들여쓰기와 길이를 다르게 한다
-        float line = std::floor(NextRandom(seed) * 26.0f);
-        float indent = std::floor(NextRandom(seed) * 5.0f) * 0.016f;
-        piece.side = 1.0f;
-        if (i % 2 == 0)
-        {
-            piece.side = -1.0f;
-        }
-        piece.startX = 0.02f + indent + std::floor(NextRandom(seed) * 7.0f) * 0.042f;
-        piece.startY = (line + 0.5f) / 26.0f;
-        piece.length = 8.0f + NextRandom(seed) * 26.0f;
-        piece.phase = NextRandom(seed);
-
-        D2D1_POINT_2F target = points[static_cast<size_t>(i) * points.size() / PIECE_COUNT];
-        piece.targetX = target.x - m_width / 2.0f;
-        piece.targetY = target.y + m_height * 0.36f;
-        if (i % WORD_STEP == 0)
-        {
-            piece.word = words[(i / WORD_STEP) % ARRAYSIZE(words)];
-        }
-        m_pieces.push_back(piece);
-    }
+    m_canvas.FillAlpha(ToScreen(x, y, frame.width, 1.4f), 0.0f, color, 0.6f * std::sin(ratio * PI));
+    m_canvas.PopClip();
 }
 
-// 어느 때에 조각이 놓일 자리
-D2D1_POINT_2F CLogoScene::GetPlace(const Piece& piece, const D2D1_RECT_F& area, float centerX, float centerY, float time) const
+// 창이 물러나면서 줄들이 제목의 결로 모인다
+void CLogoScene::DrawGather(const Frame& frame, float ratio, float alpha)
 {
-    float width = area.right - area.left;
-    float height = area.bottom - area.top;
-    float wave = std::sin(time * 2.1f + piece.startY * 9.0f + piece.startX * 14.0f);
+    float full = m_width / m_scale;
+    float high = m_height / m_scale;
 
-    // 처음 자리. 바깥에서 밀려 들어와 물결처럼 일렁인다.
-    float arrive = 1.0f - Smooth(time / 1.3f - piece.phase * 0.35f);
-    float edge = area.left + piece.startX * width;
-    if (piece.side > 0.0f)
+    for (int i = 0; i < ROW_COUNT; ++i)
     {
-        edge = area.right - piece.startX * width - piece.length;
-    }
-    float startX = edge + piece.side * arrive * width * 0.35f + wave * 9.0f - piece.side * std::min(time, TIME_GATHER) * width * 0.012f;
-    float startY = area.top + piece.startY * height + std::sin(time * 1.7f + piece.startX * 22.0f + piece.side) * 8.0f;
-    if (time <= TIME_GATHER)
-    {
-        return D2D1::Point2F(startX, startY);
-    }
-
-    // 가운데를 돌면서 빨려 들어간다. 가까울수록 빨리 돌아야 소용돌이로 보인다.
-    float gather = Smooth((time - TIME_GATHER - piece.phase * 0.35f) / (TIME_BURST - TIME_GATHER - 0.35f));
-    float angle = gather * gather * PI * 3.4f;
-    float reach = (1.0f - gather) + 0.10f * std::sin(gather * PI);
-    float fromX = startX - centerX;
-    float fromY = startY - centerY;
-    float x = centerX + (fromX * std::cos(angle) - fromY * std::sin(angle)) * reach;
-    float y = centerY + (fromX * std::sin(angle) + fromY * std::cos(angle) * 0.86f) * reach;
-    if (time <= TIME_BURST)
-    {
-        return D2D1::Point2F(x, y);
-    }
-
-    // 한 점에서 터져 나와 글자의 제자리로 간다. 가운데 글자부터 자리를 잡는다.
-    float reachOut = std::abs(piece.targetX) / std::max(1.0f, m_width);
-    float form = GetEase(EASE_ELASTIC, (time - TIME_BURST - reachOut * 0.35f) / 1.05f);
-    float twist = (1.0f - std::min(1.0f, form)) * PI * 1.2f * piece.side;
-    float targetX = piece.targetX * std::cos(twist) - piece.targetY * std::sin(twist) * 2.0f;
-    float targetY = piece.targetX * std::sin(twist) * 0.45f + piece.targetY * std::cos(twist);
-    x = centerX + targetX * form;
-    y = centerY + targetY * form;
-    if (time <= TIME_LEAVE)
-    {
-        return D2D1::Point2F(x, y);
-    }
-
-    // 다시 양쪽으로 흩어져 처음으로 이어진다
-    float leave = Smooth((time - TIME_LEAVE) / (TIME_END - TIME_LEAVE));
-    return D2D1::Point2F(x + piece.side * leave * leave * width * 0.75f, y + (startY - y) * leave);
-}
-
-void CLogoScene::DrawPieces(const D2D1_RECT_F& area, float centerX, float centerY, float time)
-{
-    const float TRAIL = 0.035f;
-    const Theme& theme = m_settings.GetTheme();
-    LogoColors colors = GetLogoColors(theme);
-    float merged = Smooth((time - TIME_GATHER) / (TIME_BURST - TIME_GATHER));
-
-    for (const Piece& piece : m_pieces)
-    {
-        D2D1_POINT_2F place = GetPlace(piece, area, centerX, centerY, time);
-        D2D1_POINT_2F before = GetPlace(piece, area, centerX, centerY, std::max(0.0f, time - TRAIL));
-        float moveX = place.x - before.x;
-        float moveY = place.y - before.y;
-        float speed = std::sqrt(moveX * moveX + moveY * moveY);
-
-        // 처음에는 가로로 누운 코드 줄이고, 빨라질수록 나아가는 방향으로 눕는다
-        float turn = std::min(1.0f, speed / 7.0f);
-        float length = Mix(piece.length, 7.0f, merged);
-        float dirX = 1.0f;
-        float dirY = 0.0f;
-        if (speed > 0.5f)
-        {
-            dirX = Mix(1.0f, std::abs(moveX) / speed, turn);
-            dirY = moveY / speed * turn;
-            if (moveX < 0.0f)
-            {
-                dirY = -dirY;
-            }
-            length += std::min(26.0f, speed * 0.9f) * turn;
-        }
-
-        // 왼쪽 색과 오른쪽 색이 가운데에서 섞인다
-        UINT32 color = colors.left;
-        if (piece.side > 0.0f)
-        {
-            color = colors.right;
-        }
-        float mix = merged * 0.75f;
-        if (time > TIME_BURST)
-        {
-            float position = std::clamp(piece.targetX / std::max(1.0f, m_width) + 0.5f, 0.0f, 1.0f);
-            color = MixColor(colors.left, colors.right, position);
-            mix = 0.35f * std::sin(position * PI);
-        }
-        color = MixColor(color, colors.merged, mix);
-
-        float shimmer = 0.72f + 0.28f * std::sin(time * 3.0f + piece.phase * 6.28f + piece.startX * 9.0f);
-        float alpha = colors.strength * shimmer * std::min(1.0f, time * 1.4f);
-
-        // 글자가 제 모습을 갖추면 조각은 그 안으로 스며든다
-        if (time > TIME_BURST + 0.9f)
-        {
-            alpha *= 1.0f - 0.92f * Smooth((time - TIME_BURST - 0.9f) / 0.8f);
-        }
-        if (time > TIME_LEAVE)
-        {
-            float leave = (time - TIME_LEAVE) / (TIME_END - TIME_LEAVE);
-            alpha = colors.strength * shimmer * std::sin(std::min(1.0f, leave) * PI);
-        }
-        if (alpha < 0.02f)
+        const std::vector<Bar>& bars = m_rows[i].merged;
+        if (bars.empty())
         {
             continue;
         }
 
-        float wordShare = 0.0f;
-        if (piece.word != nullptr)
-        {
-            wordShare = 1.0f - Smooth((merged - 0.55f) / 0.4f);
-        }
-        if (wordShare > 0.02f && time < TIME_BURST)
-        {
-            m_canvas.DrawFaded(piece.word, place.x, place.y - 9.0f, FONT_CODE, 13.0f, color, alpha * wordShare);
-            continue;
-        }
-        m_canvas.DrawStroke(place.x, place.y, place.x + dirX * length, place.y + dirY * length, color, 2.6f, alpha);
-    }
+        // 가운데 줄이 먼저 움직인다
+        float delay = 0.2f * std::abs(static_cast<float>(i) / ROW_COUNT - 0.5f) * 2.0f;
+        float e = Soft(ratio * 1.2f - delay);
+        int grain = i * GRAIN_COUNT / ROW_COUNT;
+        float charWidth = Mix(CHAR_WIDTH, full / bars.back().to, e);
+        float x = Mix(-frame.width / 2.0f + GUTTER, -full / 2.0f, e);
+        float y = Mix(GetRowY(frame, i, i), ((grain + 0.5f) / GRAIN_COUNT - 0.5f) * high, e);
+        float height = Mix(BAR_HEIGHT, high / GRAIN_COUNT * 0.58f, e);
+        float fade = alpha * (1.0f - 0.6f * Smooth(Segment(ratio, 0.75f, 1.0f))) * 0.72f;
 
-    // 모두 모인 순간의 빛과, 터질 때 퍼지는 고리
-    float glow = 0.0f;
-    if (time > TIME_BURST - 1.1f && time < TIME_BURST + 0.7f)
-    {
-        glow = std::sin((time - TIME_BURST + 1.1f) / 1.8f * PI);
-    }
-    for (int i = 0; i < 14 && glow > 0.0f; ++i)
-    {
-        m_canvas.FillCircle(centerX, centerY, m_size * (0.2f + i * 0.11f) * (0.5f + glow * 0.7f), colors.merged, 0.045f * glow);
-    }
-    for (float delay : { 0.0f, 0.12f, 0.26f })
-    {
-        float ring = (time - TIME_BURST - delay) / 1.1f;
-        if (ring > 0.0f && ring < 1.0f)
+        for (const Bar& bar : bars)
         {
-            float open = GetEase(EASE_OUT, ring);
-            m_canvas.FrameCircle(centerX, centerY, m_width * 0.72f * open, colors.merged, Mix(5.0f, 1.0f, ring), 0.5f * (1.0f - ring) * colors.strength);
+            float middle = std::clamp((x + (bar.from + bar.to) / 2.0f * charWidth) / (full / 2.0f), -1.0f, 1.0f);
+            UINT32 color = MixColor(GetCodeColor(bar.kind), GetAcross(middle), Smooth(e * 1.3f));
+            float width = std::max(1.0f, (bar.to - bar.from) * charWidth - 1.6f);
+            m_canvas.FillAlpha(ToScreen(x + bar.from * charWidth, y - height / 2.0f, width, height), height * 0.42f * m_scale, color, fade);
         }
     }
 }
 
-void CLogoScene::DrawLetters(float centerX, float centerY, float time)
+// 두 색을 바로 이으면 가운데가 잿빛이 된다. 가운데에 섞인 색을 두고 반씩 나누어 칠한다.
+void CLogoScene::FillTitle(float alpha)
 {
     LogoColors colors = GetLogoColors(m_settings.GetTheme());
-    float show = Smooth((time - TIME_BURST - 0.75f) / 0.8f) * (1.0f - Smooth((time - TIME_LEAVE) / 0.7f));
+    float middle = m_width / 2.0f;
+
+    m_canvas.PushClip(D2D1::RectF(-m_size, -m_size * 1.5f, middle, m_size));
+    m_canvas.FillShape(m_shape.Get(), 0.0f, middle, colors.left, colors.merged, alpha);
+    m_canvas.PopClip();
+    m_canvas.PushClip(D2D1::RectF(middle, -m_size * 1.5f, m_width + m_size, m_size));
+    m_canvas.FillShape(m_shape.Get(), middle, m_width, colors.merged, colors.right, alpha);
+    m_canvas.PopClip();
+}
+
+void CLogoScene::DrawTitle(float show, float grow, float time)
+{
+    const int SLICES = 14;
+    LogoColors colors = GetLogoColors(m_settings.GetTheme());
+    float solid = Smooth(Segment(show, 0.55f, 1.0f));
+
+    // 글자의 기준선. 대문자의 가운데가 장면의 가운데에 오게 한다.
+    float base = m_size * 0.36f;
 
     if (show <= 0.0f || m_shape.Get() == nullptr)
     {
         return;
     }
+    m_canvas.PushMove(m_centerX - m_width / 2.0f, m_centerY + base, grow, grow, m_width / 2.0f, -base);
 
-    // 자리를 잡는 순간 한 번 크게 부풀었다가 제 크기로 돌아온다
-    float grow = 1.0f + 0.10f * (1.0f - GetEase(EASE_ELASTIC, (time - TIME_BURST - 0.75f) / 0.9f));
-    float left = centerX - m_width / 2.0f;
-    float base = centerY + m_height * 0.36f;
-
-    m_canvas.PushMove(left, base, grow, grow, m_width / 2.0f, -m_height * 0.36f);
-
-    // 강조되는 동안 글자 둘레가 은은하게 빛난다
-    float flash = std::max(0.0f, 1.0f - (time - TIME_FORMED) / 1.6f);
-    if (time < TIME_FORMED)
+    // 글자 둘레의 은은한 빛
+    for (float width : { 12.0f, 7.0f, 3.5f })
     {
-        flash = show;
+        m_canvas.FrameShape(m_shape.Get(), 0.0f, m_width, colors.left, colors.right, width, 0.05f * solid);
     }
-    for (int half = 0; half < 2; ++half)
+
+    // 결마다 가운데에서 바깥으로 열리며 글자가 드러난다
+    if (solid < 1.0f)
     {
-        // 두 색을 바로 이으면 가운데가 잿빛이 된다. 가운데에 섞인 색을 두고 반씩 나누어 칠한다.
-        float middle = m_width / 2.0f;
-        float from = half * middle;
-        D2D1_RECT_F area = D2D1::RectF(from, -m_size * 1.5f, from + middle, m_size);
-        UINT32 first = colors.left;
-        UINT32 second = colors.merged;
-        if (half == 0)
+        // g 의 아래로 내려온 부분까지 덮는다
+        float top = -m_height * 1.15f;
+        float step = (m_height * 1.15f + m_size * 0.28f) / GRAIN_COUNT;
+        for (int i = 0; i < GRAIN_COUNT; ++i)
         {
-            area.left -= m_size;
+            float delay = 0.05f * std::abs(i - GRAIN_COUNT / 2.0f + 0.5f);
+            float half = m_width / 2.0f * OutCubic(Segment(show, delay, delay + 0.55f));
+            m_canvas.PushClip(D2D1::RectF(m_width / 2.0f - half, top + i * step, m_width / 2.0f + half, top + (i + 1) * step - 1.0f));
+            FillTitle(0.6f * (1.0f - solid));
+            m_canvas.PopClip();
         }
-        else
-        {
-            area.right += m_size;
-            first = colors.merged;
-            second = colors.right;
-        }
-        m_canvas.PushClip(area);
-        for (float width : { 14.0f, 8.0f, 4.0f })
-        {
-            m_canvas.FrameShape(m_shape.Get(), from, from + middle, first, second, width, 0.13f * show * (0.25f + 0.75f * flash));
-        }
-        m_canvas.FillShape(m_shape.Get(), from, from + middle, first, second, show);
-        m_canvas.PopClip();
     }
+    FillTitle(solid);
 
     // 빛줄기가 글자 위를 지나간다. 밝은 바탕에서는 흰빛이 글자를 지우므로 짙은 빛으로 바꾼다.
-    const int SLICES = 14;
-    float pass = std::fmod(time - TIME_FORMED + 0.45f, 2.9f) / 1.15f;
-    UINT32 light = colors.merged;
+    float pass = std::fmod(time - TIME_TITLE - 0.6f, 2.9f) / 1.25f;
+    UINT32 light = MixColor(colors.merged, 0xFFFFFF, 0.55f);
     if (m_settings.GetTheme().dark)
     {
         light = 0xFFFFFF;
     }
-    for (int i = 0; i < SLICES && time > TIME_FORMED - 0.45f && pass < 1.0f; ++i)
+    for (int i = 0; i < SLICES && time > TIME_TITLE + 0.6f && pass < 1.0f; ++i)
     {
-        float slice = m_width * 0.022f;
-        float left = Mix(-m_width * 0.35f, m_width, pass) + i * slice;
-        float strength = std::sin((i + 0.5f) / SLICES * PI);
+        float slice = m_width * 0.018f;
+        float left = Mix(-m_width * 0.26f, m_width, pass) + i * slice;
         m_canvas.PushClip(D2D1::RectF(left, -m_size * 1.5f, left + slice, m_size));
-        m_canvas.FillShape(m_shape.Get(), 0.0f, m_width, light, light, 0.75f * strength * show);
+        m_canvas.FillShape(m_shape.Get(), 0.0f, m_width, light, light, 0.55f * std::sin((i + 0.5f) / SLICES * PI) * solid);
         m_canvas.PopClip();
     }
     m_canvas.PopMove();
 }
 
-void CLogoScene::Draw(const D2D1_RECT_F& area, float centerY, bool active)
+bool CLogoScene::Wake()
 {
-    const float LARGEST = 82.0f;
-    double now = GetMotionTime();
-    float centerX = (area.left + area.right) / 2.0f;
-    float size = std::floor(std::min(LARGEST, (area.right - area.left) / 9.5f));
-
-    if (size != m_size || m_shape.Get() == nullptr)
+    if (m_settings.motion != MOTION_FULL || m_restStart == 0.0 || GetMotionTime() - m_restStart < REST_LENGTH)
     {
-        Build(size);
+        return false;
+    }
+    m_restStart = 0.0;
+    m_time = 0.0f;
+    m_last = GetMotionTime();
+    return true;
+}
+
+void CLogoScene::Draw(const D2D1_RECT_F& area, bool active)
+{
+    double now = GetMotionTime();
+    float width = area.right - area.left;
+    float height = area.bottom - area.top;
+    Frame frame;
+
+    if (m_rows.empty())
+    {
+        BuildRows();
+    }
+    if (width < 200.0f || height < 120.0f)
+    {
+        return;
+    }
+    m_scale = std::min(width / SCENE_WIDTH, height / SCENE_HEIGHT);
+    m_centerX = (area.left + area.right) / 2.0f;
+    m_centerY = (area.top + area.bottom) / 2.0f;
+
+    float title = std::floor(std::min(TITLE_WIDTH * m_scale, width * 0.8f));
+    if (std::abs(title - m_wanted) > 0.5f || m_shape.Get() == nullptr)
+    {
+        BuildTitle(title);
     }
 
     // 창이 뒤로 가면 시간이 멈춘다. 그동안 그래픽 카드도 쉰다.
@@ -396,26 +659,61 @@ void CLogoScene::Draw(const D2D1_RECT_F& area, float centerY, bool active)
         m_time += static_cast<float>(std::min(50.0, now - m_last) / 1000.0);
     }
     m_last = now;
-
     if (m_settings.motion == MOTION_OFF)
     {
-        DrawLetters(centerX, centerY, TIME_LEAVE - 0.5f);
-        return;
+        m_time = TIME_REST;
     }
-    if (m_settings.motion == MOTION_SIMPLE && m_time > TIME_LEAVE - 0.5f)
+    if (m_time >= TIME_REST)
     {
-        // 한 번만 보여 주고 글자를 남겨 둔다
-        m_time = TIME_LEAVE - 0.5f;
+        m_time = TIME_REST;
         active = false;
-    }
-    if (m_time >= TIME_END)
-    {
-        m_time = 0.0f;
+        if (m_restStart == 0.0)
+        {
+            m_restStart = now;
+        }
     }
 
+    float fullHeight = HEAD_HEIGHT + 18.0f + ROW_COUNT * LINE_HEIGHT;
+    float ownHeight = HEAD_HEIGHT + 18.0f + m_leftCount * LINE_HEIGHT;
+    float grown = std::clamp(Spring(m_time - TIME_OPEN - 0.4f, 4.5f, 4.0f), 0.0f, 1.0f);
+    frame.time = m_time;
+    frame.width = WINDOW_WIDTH;
+    frame.height = Mix(ownHeight, fullHeight, grown);
+    frame.top = -frame.height / 2.0f;
+    frame.meeting = Spring(m_time - TIME_MEET, 5.2f, 6.2f);
+    frame.joined = Smooth(Segment(m_time, TIME_OPEN, TIME_OPEN + 0.5f));
+    frame.leave = Smooth(Segment(m_time, TIME_OUT, TIME_OUT + 0.7f));
+    frame.calm = 1.0f - Smooth(Segment(m_time, TIME_DONE - 0.2f, TIME_DONE + 0.9f));
+
     m_canvas.PushClip(area);
-    DrawPieces(area, centerX, centerY, m_time);
-    DrawLetters(centerX, centerY, m_time);
+    if (frame.leave < 1.0f)
+    {
+        DrawSide(frame, false);
+        if (frame.joined < 1.0f)
+        {
+            // 다가올수록 위의 창이 비쳐 두 코드가 겹쳐 보인다
+            m_canvas.PushFade(1.0f - 0.45f * Smooth(Segment(frame.meeting, 0.15f, 1.0f)));
+            DrawSide(frame, true);
+            m_canvas.PopLayer();
+        }
+        if (m_time >= TIME_OPEN && m_time < TIME_OUT)
+        {
+            DrawInserted(frame);
+            DrawSweep(frame);
+        }
+    }
+    if (m_time >= TIME_OUT && m_time < TIME_TITLE + 0.6f)
+    {
+        DrawGather(frame, Segment(m_time, TIME_OUT, TIME_TITLE), 1.0f - Smooth(Segment(m_time, TIME_TITLE - 0.1f, TIME_TITLE + 0.5f)));
+    }
+
+    // 글자가 되는 순간 조금 작았다가 제 크기로 튕겨 돌아온다
+    float grow = 1.0f;
+    if (m_time > TIME_TITLE - 0.1f)
+    {
+        grow = 1.0f + 0.035f * (Spring(m_time - TIME_TITLE + 0.1f, 5.0f, 9.0f) - 1.0f);
+    }
+    DrawTitle(Segment(m_time, TIME_TITLE - 0.4f, TIME_TITLE + 1.1f), grow, m_time);
     m_canvas.PopClip();
     if (active)
     {

@@ -76,6 +76,17 @@ static std::wstring ReadString(const std::wstring& path, const wchar_t* section,
     return &text[0];
 }
 
+const wchar_t* GetMergeWay(bool newLeft)
+{
+    if (newLeft)
+    {
+        return L"왼쪽 → 오른쪽";
+    }
+    return L"오른쪽 → 왼쪽";
+}
+
+static const size_t MAX_RECENT_GIT = 8;
+
 void AddRecent(Settings& settings, const std::wstring& left, const std::wstring& right)
 {
     const size_t MAX_RECENT = 15;
@@ -92,6 +103,22 @@ void AddRecent(Settings& settings, const std::wstring& left, const std::wstring&
     if (settings.recent.size() > MAX_RECENT)
     {
         settings.recent.resize(MAX_RECENT);
+    }
+}
+
+void AddRecentGit(Settings& settings, const std::wstring& folder)
+{
+    for (size_t i = settings.recentGits.size(); i > 0; --i)
+    {
+        if (lstrcmpiW(settings.recentGits[i - 1].c_str(), folder.c_str()) == 0)
+        {
+            settings.recentGits.erase(settings.recentGits.begin() + (i - 1));
+        }
+    }
+    settings.recentGits.insert(settings.recentGits.begin(), folder);
+    if (settings.recentGits.size() > MAX_RECENT_GIT)
+    {
+        settings.recentGits.resize(MAX_RECENT_GIT);
     }
 }
 
@@ -206,6 +233,7 @@ void LoadSettings(Settings& settings)
     // 1.4.0 까지는 Windows 의 애니메이션 효과가 꺼져 있으면 "끄기" 로 저장되었다.
     // 그때 저장된 값을 물려받지 않도록 이름을 바꿔 읽는다. 처음 값은 언제나 "탄성 있게" 이다.
     settings.motion = static_cast<MotionLevel>(ReadInt(path, SECTION_VIEW, L"MotionLevel", MOTION_FULL, MOTION_OFF, MOTION_FULL));
+    settings.themeFrame = ReadInt(path, SECTION_VIEW, L"ThemeFrame", 1, 0, 1) == 1;
     settings.showSide = ReadInt(path, SECTION_VIEW, L"ShowSide", 1, 0, 1) == 1;
     settings.showBottom = ReadInt(path, SECTION_VIEW, L"ShowBottom", 1, 0, 1) == 1;
     settings.sideWidth = static_cast<float>(ReadInt(path, SECTION_VIEW, L"SideWidth", 250, 120, 1000));
@@ -235,6 +263,15 @@ void LoadSettings(Settings& settings)
         if (!item.left.empty() && !item.right.empty())
         {
             settings.recent.push_back(item);
+        }
+    }
+    settings.recentGits.clear();
+    for (size_t i = 0; i < MAX_RECENT_GIT; ++i)
+    {
+        std::wstring folder = ReadString(path, L"Recent", L"Git" + std::to_wstring(i));
+        if (!folder.empty())
+        {
+            settings.recentGits.push_back(folder);
         }
     }
     settings.maximized = ReadBool(path, SECTION_VIEW, L"Maximized");
@@ -281,6 +318,7 @@ void SaveSettings(const Settings& settings)
     WriteInt(path, SECTION_VIEW, L"NewLeft", static_cast<int>(settings.newLeft));
     WriteInt(path, SECTION_VIEW, L"AutoReload", static_cast<int>(settings.autoReload));
     WriteInt(path, SECTION_VIEW, L"MotionLevel", settings.motion);
+    WriteInt(path, SECTION_VIEW, L"ThemeFrame", settings.themeFrame);
     WriteInt(path, SECTION_VIEW, L"MergeLog", static_cast<int>(settings.mergeLog));
     WriteInt(path, SECTION_VIEW, L"ShowSide", static_cast<int>(settings.showSide));
     WriteInt(path, SECTION_VIEW, L"ShowBottom", static_cast<int>(settings.showBottom));
@@ -307,6 +345,10 @@ void SaveSettings(const Settings& settings)
         std::wstring number = std::to_wstring(i);
         WritePrivateProfileStringW(L"Recent", (L"Left" + number).c_str(), settings.recent[i].left.c_str(), path.c_str());
         WritePrivateProfileStringW(L"Recent", (L"Right" + number).c_str(), settings.recent[i].right.c_str(), path.c_str());
+    }
+    for (size_t i = 0; i < settings.recentGits.size(); ++i)
+    {
+        WritePrivateProfileStringW(L"Recent", (L"Git" + std::to_wstring(i)).c_str(), settings.recentGits[i].c_str(), path.c_str());
     }
     WriteInt(path, SECTION_RULE, L"SkipBuildFiles", static_cast<int>(settings.skipBuildFiles));
     WritePrivateProfileStringW(SECTION_VIEW, L"Font", settings.codeFont.c_str(), path.c_str());

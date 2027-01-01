@@ -58,7 +58,7 @@ struct Settings
     // 저장할 때 덮어쓰기 전의 파일을 %APPDATA%\AdvancedMerge\backup 에 남길지
     bool makeBackup = true;
 
-    // 왼쪽을 최신본으로 볼지. 비교 결과는 그대로 두고 추가와 삭제의 기호, 이름, 색만 서로 바꿔 보여 준다.
+    // merge 방향. 켜져 있으면 왼쪽 것을 오른쪽으로 합친다고 본다. 비교 결과는 그대로 두고 추가와 삭제의 기호, 이름, 색만 서로 바꿔 보여 준다.
     bool newLeft = false;
 
     // 무엇을 합쳤는지 기록할지. 끄면 표시도 하지 않고 파일도 만들지 않는다.
@@ -66,6 +66,9 @@ struct Settings
 
     // 움직임의 정도. 처음 값은 "탄성 있게" 이고 Windows 설정과는 상관없다.
     MotionLevel motion = MOTION_FULL;
+
+    // 창 제목 줄을 테마에 맞춰 직접 그릴지. 끄면 Windows 의 것을 쓴다.
+    bool themeFrame = true;
 
     // 다른 프로그램이 파일을 바꾸면 묻지 않고 다시 읽을지. 저장하지 않은 편집이 있으면 켜져 있어도 묻는다.
     bool autoReload = false;
@@ -79,6 +82,9 @@ struct Settings
     float bottomHeight = 180.0f;
 
     std::vector<RecentItem> recent;
+
+    // 최근에 연 저장소의 폴더
+    std::vector<std::wstring> recentGits;
 
     // 폴더 비교에서 빌드 산출물과 .git 같은 관리 폴더를 뺄지
     bool skipBuildFiles = true;
@@ -99,8 +105,12 @@ struct Settings
 };
 
 void LoadSettings(Settings& settings);
+
+// 화면에 보일 merge 방향의 이름. L"왼쪽 → 오른쪽"
+const wchar_t* GetMergeWay(bool newLeft);
 // 최근 목록의 맨 앞에 넣는다. 이미 있으면 앞으로 옮긴다.
 void AddRecent(Settings& settings, const std::wstring& left, const std::wstring& right);
+void AddRecentGit(Settings& settings, const std::wstring& folder);
 
 // 설정과 백업을 두는 폴더
 std::wstring GetDataFolder();

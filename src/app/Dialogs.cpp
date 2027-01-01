@@ -86,6 +86,37 @@ std::wstring AskFolder(HWND owner, const wchar_t* title)
     return folder;
 }
 
+void RevealPath(HWND owner, const std::wstring& path)
+{
+    std::wstring folder = path;
+
+    if (path.empty())
+    {
+        return;
+    }
+
+    DWORD attributes = GetFileAttributesW(path.c_str());
+    if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0)
+    {
+        std::wstring argument = L"/select,\"" + path + L"\"";
+        ShellExecuteW(owner, L"open", L"explorer.exe", argument.c_str(), nullptr, SW_SHOWNORMAL);
+        return;
+    }
+    while (GetFileAttributesW(folder.c_str()) == INVALID_FILE_ATTRIBUTES)
+    {
+        size_t slash = folder.find_last_of(L"\\/");
+        if (slash == std::wstring::npos || slash == 0)
+        {
+            return;
+        }
+        folder.resize(slash);
+    }
+
+    // 이름이 겹치는 실행 파일이 대신 열리지 않도록 탐색기에 직접 넘긴다
+    std::wstring argument = L"\"" + folder + L"\"";
+    ShellExecuteW(owner, L"open", L"explorer.exe", argument.c_str(), nullptr, SW_SHOWNORMAL);
+}
+
 void SetClipboardText(HWND owner, const std::wstring& text)
 {
     HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, (text.size() + 1) * sizeof(wchar_t));

@@ -7,7 +7,7 @@
 #include <shellapi.h>
 #include <shlobj.h>
 
-CFolderPage::CFolderPage(IHost& host) : CPage(host), m_view(host.GetCanvas(), host.GetSettings())
+CFolderPage::CFolderPage(IHost& host) : CPage(host), m_view(host.GetCanvas(), host.GetUi(), host.GetSettings())
 {
     m_skipBuildFiles = host.GetSettings().skipBuildFiles;
 }

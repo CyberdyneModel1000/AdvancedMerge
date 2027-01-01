@@ -3,12 +3,18 @@
 
 #include "Theme.h"
 
+#include <algorithm>
+
 // Visual Studio 계열의 어두운 화면. 각진 모서리, 테두리 없는 단추, 파란 상태 줄
 static Theme MakeIdeDark()
 {
     Theme t;
 
     t.name = L"IDE 다크";
+    t.iconStyle = ICON_STYLE_STUDIO;
+    t.desk = 0x181818;
+    t.side = 0x1F1F1F;
+    t.selectBack = 0x04395E;
     t.codeFont = L"Cascadia Mono";
     t.dark = true;
     t.flatButton = true;
@@ -58,6 +64,10 @@ static Theme MakeIdeLight()
     Theme t;
 
     t.name = L"IDE 라이트";
+    t.iconStyle = ICON_STYLE_STUDIO;
+    t.desk = 0xE4E4EA;
+    t.side = 0xF6F6F9;
+    t.selectBack = 0xCCE8FF;
     t.codeFont = L"Cascadia Mono";
     t.flatButton = true;
     t.corner = 0.0f;
@@ -106,8 +116,15 @@ static Theme MakeMacDark()
     Theme t;
 
     t.name = L"macOS 다크";
+    t.iconStyle = ICON_STYLE_MAC;
+    t.desk = 0x232325;
+    t.side = 0x2C2C2F;
+    t.selectBack = 0x0A5FCC;
+    t.selectText = 0xFFFFFF;
     t.dark = true;
     t.flatButton = true;
+    t.captionStyle = CAPTION_MAC;
+    t.captionBold = true;
     t.corner = 7.0f;
     t.lineHeight = 21.0f;
     t.background = 0x1E1E1E;
@@ -150,7 +167,14 @@ static Theme MakeMacLight()
     Theme t;
 
     t.name = L"macOS 라이트";
+    t.iconStyle = ICON_STYLE_MAC;
+    t.desk = 0xE9E9EC;
+    t.side = 0xF1F1F4;
+    t.selectBack = 0x2B7BF3;
+    t.selectText = 0xFFFFFF;
     t.flatButton = true;
+    t.captionStyle = CAPTION_MAC;
+    t.captionBold = true;
     t.corner = 7.0f;
     t.lineHeight = 21.0f;
     t.background = 0xFFFFFF;
@@ -193,6 +217,9 @@ static Theme MakeWin11Dark()
     Theme t;
 
     t.name = L"Windows 11 다크";
+    t.iconStyle = ICON_STYLE_FLUENT;
+    t.desk = 0x1A1A1A;
+    t.selectBack = 0x3A3A3A;
     t.codeFont = L"Cascadia Mono";
     t.dark = true;
     t.corner = 4.0f;
@@ -240,6 +267,9 @@ static Theme MakeWin11Light()
     Theme t;
 
     t.name = L"Windows 11 라이트";
+    t.iconStyle = ICON_STYLE_FLUENT;
+    t.desk = 0xEBEEF3;
+    t.selectBack = 0xEAEAEA;
     t.codeFont = L"Cascadia Mono";
     t.corner = 4.0f;
     t.lineHeight = 21.0f;
@@ -363,6 +393,7 @@ static Theme MakeHighContrast()
     Theme t = MakeDark();
 
     t.name = L"고대비";
+    t.plainIcon = true;
     t.corner = 0.0f;
     t.fontSize = 14.0f;
     t.lineHeight = 22.0f;
@@ -410,6 +441,7 @@ static Theme MakeMono()
     Theme t = MakeLight();
 
     t.name = L"흑백";
+    t.plainIcon = true;
     t.accent = 0x1C2430;
     t.bar = 0xF2F2F2;
     t.keyword = 0x1C2430;
@@ -429,6 +461,8 @@ static Theme MakeAmber()
     Theme t = MakeDark();
 
     t.name = L"호박색 단말기";
+    t.plainIcon = true;
+    t.selectBack = 0x5A3F12;
     t.corner = 0.0f;
     t.background = 0x17110A;
     t.bar = 0x1F170D;
@@ -459,6 +493,8 @@ static Theme MakeBlueprint()
     Theme t = MakeDark();
 
     t.name = L"청사진";
+    t.plainIcon = true;
+    t.selectBack = 0x1F6CA6;
     t.corner = 0.0f;
     t.background = 0x0E3A5F;
     t.bar = 0x0B3152;
@@ -518,6 +554,12 @@ static Theme MakeWindows95()
     Theme t = MakeRetroBase();
 
     t.name = L"Windows 95";
+    t.iconStyle = ICON_STYLE_PIXEL;
+    t.desk = 0xC0C0C0;
+    t.side = 0xFFFFFF;
+    t.selectBack = 0x000080;
+    t.selectText = 0xFFFFFF;
+    t.cardCorner = 0.0f;
     t.bevel = true;
     t.corner = 0.0f;
     t.bar = 0xD4D4D4;
@@ -534,6 +576,8 @@ static Theme MakeWindows95()
     t.gap = 0xD8D8D8;
     t.caption = 0x000080;
     t.captionText = 0xFFFFFF;
+    t.captionStyle = CAPTION_CLASSIC;
+    t.captionBold = true;
     return t;
 }
 
@@ -542,6 +586,12 @@ static Theme MakeWindowsXp()
     Theme t = MakeRetroBase();
 
     t.name = L"Windows XP";
+    t.iconStyle = ICON_STYLE_LUNA;
+    t.desk = 0xE0DCC8;
+    t.side = 0xFFFFFF;
+    t.selectBack = 0x316AC5;
+    t.selectText = 0xFFFFFF;
+    t.cardCorner = 3.0f;
     t.corner = 3.0f;
     t.bar = 0xF3F1E7;
     t.panel = 0xECE9D8;
@@ -557,6 +607,9 @@ static Theme MakeWindowsXp()
     t.gap = 0xE3E0D0;
     t.caption = 0x0053EE;
     t.captionText = 0xFFFFFF;
+    t.captionStyle = CAPTION_LUNA;
+    t.captionFont = L"Trebuchet MS";
+    t.captionBold = true;
     t.toolShade = { 0xF8F7F1, NO_COLOR, NO_COLOR, 0xE3DFCB };
     t.headShade = { 0xFBFAF4, NO_COLOR, NO_COLOR, 0xE8E4D3 };
     t.tabShade = { 0xFFFFFF, NO_COLOR, NO_COLOR, 0xFFFFFF };
@@ -577,6 +630,11 @@ static Theme MakeWindowsVista()
     Theme t = MakeRetroBase();
 
     t.name = L"Windows Vista";
+    t.iconStyle = ICON_STYLE_GLASS;
+    t.desk = 0xCBDCEC;
+    t.side = 0xFFFFFF;
+    t.selectBack = 0xCBE3FB;
+    t.cardCorner = 4.0f;
     t.corner = 3.0f;
     t.bar = 0xEEF3FA;
     t.panel = 0xF0F0F0;
@@ -592,6 +650,7 @@ static Theme MakeWindowsVista()
     t.gap = 0xE6EAF0;
     t.caption = 0xB0C8E1;
     t.captionText = 0x000000;
+    t.captionStyle = CAPTION_AERO;
     t.menuShade = { 0xB8CEE6, NO_COLOR, NO_COLOR, 0xACC6E0 };
     t.toolShade = { 0x83ADC4, 0x5090AC, 0x156387, 0x2F7E8D };
     t.toolText = 0xFFFFFF;
@@ -614,6 +673,8 @@ static Theme MakeWindows7()
     Theme t = MakeWindowsVista();
 
     t.name = L"Windows 7";
+    t.desk = 0xD5E3F4;
+    t.side = 0xFCFDFE;
     t.bar = 0xEAF2FB;
     t.panel = 0xF1F5FB;
     t.toolBack = 0xBAD2EE;
@@ -633,6 +694,12 @@ static Theme MakeAqua()
     Theme t = MakeRetroBase();
 
     t.name = L"macOS 아쿠아";
+    t.iconStyle = ICON_STYLE_AQUA;
+    t.desk = 0xD6D6D6;
+    t.side = 0xE7EDF5;
+    t.selectBack = 0x3875D7;
+    t.selectText = 0xFFFFFF;
+    t.cardCorner = 6.0f;
     t.corner = 9.0f;
     t.bar = 0xF0F0F0;
     t.panel = 0xE8ECF1;
@@ -648,6 +715,7 @@ static Theme MakeAqua()
     t.gap = 0xE6E8EC;
     t.caption = 0xE8E8E8;
     t.captionText = 0x202020;
+    t.captionStyle = CAPTION_AQUA;
     t.menuShade = { 0xFFFFFF, 0xF4F4F4, 0xEAEAEA, 0xF2F2F2 };
     t.toolShade = { 0xEDEDED, NO_COLOR, NO_COLOR, 0xC9C9C9 };
     t.statusShade = { 0xE9E9E9, NO_COLOR, NO_COLOR, 0xCBCBCB };
@@ -788,9 +856,42 @@ static void Fill(UINT32& color, UINT32 value)
     }
 }
 
+UINT32 MixColor(UINT32 from, UINT32 to, float ratio)
+{
+    UINT32 result = 0;
+
+    for (int shift = 0; shift <= 16; shift += 8)
+    {
+        float a = static_cast<float>((from >> shift) & 0xFF);
+        float b = static_cast<float>((to >> shift) & 0xFF);
+        result |= static_cast<UINT32>(a + (b - a) * ratio + 0.5f) << shift;
+    }
+    return result;
+}
+
 // 테마마다 모든 색을 적지 않아도 되도록, 비워 둔 색을 비슷한 역할의 색으로 채운다
 static Theme FinishTheme(Theme t)
 {
+    // 도구 모음의 색을 따로 정하지 않은 테마는 바닥을 바탕색보다 조금 가라앉힌다
+    UINT32 desk = t.toolBack;
+    if (desk == NO_COLOR || desk == t.background)
+    {
+        desk = t.gap;
+        if (t.dark)
+        {
+            desk = MixColor(t.background, 0x000000, 0.35f);
+        }
+    }
+    Fill(t.desk, desk);
+    Fill(t.side, t.panel);
+    if (t.cardCorner < 0.0f)
+    {
+        t.cardCorner = t.corner;
+        if (t.corner > 0.0f)
+        {
+            t.cardCorner = std::min(10.0f, t.corner + 3.0f);
+        }
+    }
     Fill(t.control, t.keyword);
     Fill(t.type, t.keyword);
     Fill(t.function, t.text);
@@ -811,7 +912,7 @@ static Theme FinishTheme(Theme t)
     {
         Fill(t.mergeMark, 0xB294FF);
         Fill(t.selection, 0x264F78);
-        Fill(t.selectBack, 0x04395E);
+        Fill(t.selectBack, MixColor(t.background, t.accent, 0.30f));
         Fill(t.lineColor[DIFF_COLOR_MOVED], 0x2F2746);
         Fill(t.wordColor[DIFF_COLOR_MOVED], 0x574590);
     }
@@ -819,10 +920,11 @@ static Theme FinishTheme(Theme t)
     {
         Fill(t.mergeMark, 0x8B5CF6);
         Fill(t.selection, 0xADD6FF);
-        Fill(t.selectBack, 0xCCE8FF);
+        Fill(t.selectBack, MixColor(t.background, t.accent, 0.20f));
         Fill(t.lineColor[DIFF_COLOR_MOVED], 0xEFE9FA);
         Fill(t.wordColor[DIFF_COLOR_MOVED], 0xCFBFF0);
     }
+    Fill(t.selectText, t.text);
     Fill(t.caption, t.toolBack);
     Fill(t.captionText, t.text);
     Fill(t.toolText, t.text);

@@ -2523,7 +2523,25 @@ void CCompareView::DrawCopyButtons(int hunk, float center)
         {
             m_canvas.FillRound(button.rect, size / 2.0f, theme.background);
         }
-        m_canvas.DrawArrow((button.rect.left + button.rect.right) / 2.0f, center, direction, color);
+        float arrowX = (button.rect.left + button.rect.right) / 2.0f;
+        bool isHover = color == theme.accentText;
+        if (theme.iconStyle == ICON_STYLE_STUDIO || theme.iconStyle == ICON_STYLE_LUNA || theme.iconStyle == ICON_STYLE_PIXEL)
+        {
+            // 도구 모음의 화살표와 같은 초록 세모
+            if (!isHover && theme.dark)
+            {
+                color = 0x89D185;
+            }
+            else if (!isHover)
+            {
+                color = 0x2E8B2B;
+            }
+            m_canvas.DrawPlay(arrowX, center, direction, color);
+        }
+        else
+        {
+            m_canvas.DrawArrow(arrowX, center, direction, color);
+        }
         m_buttons.push_back(button);
     }
 }
@@ -2536,6 +2554,10 @@ void CCompareView::DrawMap()
     float height = map.bottom - map.top;
     float rowCount = static_cast<float>(m_document.GetRows().size());
 
+    if (height < 1.0f)
+    {
+        return;
+    }
     m_canvas.FillRect(map, theme.panel);
     m_canvas.DrawLine(map.right - 0.5f, map.top, map.right - 0.5f, map.bottom, theme.border, 1.0f);
     if (m_items.empty())

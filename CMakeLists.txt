@@ -46,7 +46,14 @@ add_executable(AdvancedMerge WIN32
     src/app/DiskWatch.cpp
     src/app/FilePage.cpp
     src/app/FolderPage.cpp
+    src/app/CommandIcon.cpp
     src/app/GitAction.cpp
+    src/app/StatusPanel.cpp
+    src/core/SystemMonitor.cpp
+    src/view/Icons.cpp
+    src/view/PixelIcons.cpp
+    src/app/MenuWindow.cpp
+    src/app/WindowFrame.cpp
     src/app/GitPage.cpp
     src/app/GitShare.cpp
     src/app/MergePage.cpp

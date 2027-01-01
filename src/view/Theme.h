@@ -41,6 +41,42 @@ struct Shade
     }
 };
 
+// 창 제목 줄의 생김새
+enum CaptionStyle
+{
+    // 장식 없는 단색 (IDE, Windows 11 과 색만 다른 테마들)
+    CAPTION_FLAT,
+    CAPTION_MAC,
+    CAPTION_AQUA,
+    CAPTION_CLASSIC,
+    CAPTION_LUNA,
+    CAPTION_AERO
+};
+
+// 아이콘의 생김새. 같은 아이콘이라도 테마에 따라 다르게 그린다.
+enum IconStyle
+{
+    // 색이 있는 가는 선
+    ICON_STYLE_LINE,
+
+    // Visual Studio 처럼 화살표를 속이 찬 초록 세모로
+    ICON_STYLE_STUDIO,
+    ICON_STYLE_MAC,
+
+    // 글자색 선에 색은 면으로만 (Windows 11)
+    ICON_STYLE_FLUENT,
+
+    // 16색 점 그림 (Windows 95)
+    ICON_STYLE_PIXEL,
+
+    // 진한 테두리와 색이 바뀌는 면, 초록 동그라미 화살표 (Windows XP)
+    ICON_STYLE_LUNA,
+
+    // 유리구슬 화살표 (Windows Vista, 7)
+    ICON_STYLE_GLASS,
+    ICON_STYLE_AQUA
+};
+
 struct Theme
 {
     std::wstring name;
@@ -104,9 +140,26 @@ struct Theme
     // 단추를 튀어나온 모양으로, 입력 칸을 들어간 모양으로 그리는 테마인지 (Windows 95)
     bool bevel = false;
 
-    // 창 제목 줄. Windows 11 에서만 적용된다.
+    // 창 제목 줄. 글꼴이 비어 있으면 메뉴와 같은 것을 쓴다.
+    CaptionStyle captionStyle = CAPTION_FLAT;
+    std::wstring captionFont;
+    bool captionBold = false;
     UINT32 caption = NO_COLOR;
     UINT32 captionText = NO_COLOR;
+
+    // 카드들이 놓이는 바닥과, 왼쪽 목록 카드의 바탕
+    UINT32 desk = NO_COLOR;
+    UINT32 side = NO_COLOR;
+
+    // 카드(왼쪽 목록, 문서, 아래 창)의 모서리. 음수면 corner 에 맞춰 정한다.
+    float cardCorner = -1.0f;
+
+    // 아이콘을 한 가지 색으로만 그릴지. 색 수가 적은 테마에서 켠다.
+    bool plainIcon = false;
+    IconStyle iconStyle = ICON_STYLE_LINE;
+
+    // 고른 줄 위의 글자색
+    UINT32 selectText = NO_COLOR;
 
     // 합친 줄 옆의 색 띠
     UINT32 mergeMark = NO_COLOR;
@@ -143,5 +196,8 @@ const std::vector<Theme>& GetThemes();
 // 앞쪽의 현대적인 테마(IDE, macOS, Windows 11) 수와, 그 뒤에 오는 옛 운영체제 테마 수. 메뉴에서 이 자리에 구분선을 넣는다.
 const int MODERN_THEME_COUNT = 6;
 const int RETRO_THEME_COUNT = 5;
+
+// 두 색을 섞는다. ratio 가 0 이면 from, 1 이면 to
+UINT32 MixColor(UINT32 from, UINT32 to, float ratio);
 
 UINT32 GetSyntaxColor(const Theme& theme, SyntaxKind kind);

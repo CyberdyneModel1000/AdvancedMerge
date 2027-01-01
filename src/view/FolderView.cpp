@@ -3,6 +3,7 @@
 #include "FolderView.h"
 
 #include <algorithm>
+#include <cmath>
 
 static const float HEADER_HEIGHT = 28.0f;
 static const float MIDDLE_WIDTH = 44.0f;
@@ -34,7 +35,7 @@ static std::wstring FormatTime(const FILETIME& time)
     return text;
 }
 
-CFolderView::CFolderView(CCanvas& canvas, const Settings& settings) : m_canvas(canvas), m_settings(settings)
+CFolderView::CFolderView(CCanvas& canvas, CUi& ui, const Settings& settings) : m_canvas(canvas), m_ui(ui), m_settings(settings)
 {
 }
 
@@ -602,7 +603,14 @@ void CFolderView::DrawEntry(const FolderEntry& entry, float top, bool selected)
         {
             color = theme.accent;
         }
-        m_canvas.DrawText(entry.name, D2D1::RectF(nameBegin + INDENT, top, nameEnd, bottom), FONT_UI, m_settings.GetFontSize(), TEXT_LEFT, color);
+
+        IconId icon = ICON_FILE;
+        if (entry.isFolder)
+        {
+            icon = ICON_FOLDER;
+        }
+        m_ui.ColorIcon(icon, nameBegin + INDENT, std::floor(center - 8.0f));
+        m_canvas.DrawText(entry.name, D2D1::RectF(nameBegin + INDENT + 21.0f, top, nameEnd, bottom), FONT_UI, m_settings.GetFontSize(), TEXT_LEFT, color);
     }
 
     const wchar_t* leftOnly = L"-";

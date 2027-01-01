@@ -19,6 +19,7 @@ public:
 
     std::wstring GetTitle() const override;
     IconId GetIcon() const override;
+    std::wstring GetFolder() const override;
     bool IsModified() const override;
     void SetRect(const D2D1_RECT_F& rect) override;
     void Draw() override;

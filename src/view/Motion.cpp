@@ -138,7 +138,9 @@ float CSmoothScroll::Step(float scroll, float viewHeight, MotionLevel level)
     // 아주 멀리 갈 때는 한 화면 남짓한 거리만 보여 준다. 지나가는 줄을 모두 그리면 느려진다.
     if (scroll != m_last)
     {
-        m_offset = std::clamp(m_offset + m_last - scroll, -viewHeight * 1.2f, viewHeight * 1.2f);
+        // 창을 아주 작게 줄이면 높이가 0 보다 작게 들어올 수 있다
+        float farthest = std::max(0.0f, viewHeight * 1.2f);
+        m_offset = std::clamp(m_offset + m_last - scroll, -farthest, farthest);
         m_last = scroll;
     }
     if (level == MOTION_FULL)

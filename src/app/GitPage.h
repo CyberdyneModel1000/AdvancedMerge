@@ -24,6 +24,7 @@ public:
 
     std::wstring GetTitle() const override;
     IconId GetIcon() const override;
+    std::wstring GetFolder() const override;
     void DrawTools(float& x, float y) override;
     void Draw() override;
     bool OnMouseDown(float x, float y, int clicks, bool shift) override;

@@ -53,6 +53,11 @@ std::wstring CMergePage::GetTitle() const
     return GetFileName(m_merge.GetFile(SIDE_LEFT).GetPath()) + L" 병합";
 }
 
+std::wstring CMergePage::GetFolder() const
+{
+    return m_output;
+}
+
 IconId CMergePage::GetIcon() const
 {
     return ICON_MERGE;
@@ -641,10 +646,10 @@ void CMergePage::BeginEdit(int chunk)
     top = std::max(m_rect.top + HEADER_HEIGHT, std::min(top, m_rect.bottom - height));
     height = std::min(height, m_rect.bottom - top);
 
-    int left = static_cast<int>((m_rect.left + width) * scale);
+    RECT place = m_host.GetCanvas().ToPixels(D2D1::RectF(m_rect.left + width, top, m_rect.left + width * 2.0f, top + height));
     m_editChunk = chunk;
     m_edit = CreateWindowExW(0, L"EDIT", text.c_str(), WS_CHILD | WS_VISIBLE | WS_BORDER | WS_VSCROLL | WS_HSCROLL | ES_MULTILINE | ES_AUTOHSCROLL | ES_AUTOVSCROLL | ES_WANTRETURN,
-        left, static_cast<int>(top * scale), static_cast<int>(width * scale), static_cast<int>(height * scale), m_host.GetWindow(), nullptr, nullptr, nullptr);
+        place.left, place.top, place.right - place.left, place.bottom - place.top, m_host.GetWindow(), nullptr, nullptr, nullptr);
     m_editFont = CreateFontW(-static_cast<int>(m_host.GetSettings().GetFontSize() * scale), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, FIXED_PITCH, L"Consolas");
     SendMessageW(m_edit, WM_SETFONT, reinterpret_cast<WPARAM>(m_editFont), TRUE);
     SetWindowSubclass(m_edit, EditProc, 1, reinterpret_cast<DWORD_PTR>(this));

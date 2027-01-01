@@ -4,6 +4,8 @@
 
 #include "Page.h"
 #include "ShellMenu.h"
+#include "MenuWindow.h"
+#include "WindowFrame.h"
 #include "../core/MergeLog.h"
 #include "../core/Process.h"
 
@@ -41,7 +43,7 @@ static const int COLOR_PARTS = 2;
 class CSettingsWindow
 {
 public:
-    CSettingsWindow(HWND owner, Settings& settings) : m_owner(owner), m_settings(settings), m_backup(settings), m_ui(m_canvas, settings)
+    CSettingsWindow(HWND owner, Settings& settings) : m_owner(owner), m_settings(settings), m_backup(settings), m_ui(m_canvas, settings), m_frame(m_canvas, m_ui, settings, true)
     {
     }
 
@@ -78,6 +80,7 @@ private:
     Settings m_backup;
     CCanvas m_canvas;
     CUi m_ui;
+    CWindowFrame m_frame;
     CGrid m_patterns;
     CGrid m_renames;
     int m_page = SETTINGS_VIEW;
@@ -92,20 +95,24 @@ void CSettingsWindow::Preview()
     InvalidateRect(m_window, nullptr, FALSE);
 }
 
+// 테마마다 창 틀의 두께가 다르므로 안쪽 크기가 그대로이도록 창 크기를 맞춘다
 void CSettingsWindow::ApplyCaption()
 {
     const Theme& theme = m_settings.GetTheme();
-    BOOL dark = FALSE;
-    COLORREF back = RGB((theme.caption >> 16) & 0xFF, (theme.caption >> 8) & 0xFF, theme.caption & 0xFF);
-    COLORREF text = RGB((theme.captionText >> 16) & 0xFF, (theme.captionText >> 8) & 0xFF, theme.captionText & 0xFF);
+    float scale = m_canvas.GetScale();
+    RECT window = {};
 
-    if (theme.dark)
+    m_canvas.SetTitleFont(theme.captionFont, theme.captionBold);
+    m_frame.Update();
+
+    const D2D1_RECT_F& frame = m_canvas.GetFrame();
+    RECT size = { 0, 0, static_cast<LONG>((WINDOW_WIDTH + frame.left + frame.right) * scale), static_cast<LONG>((WINDOW_HEIGHT + frame.top + frame.bottom) * scale) };
+    if (!m_settings.themeFrame)
     {
-        dark = TRUE;
+        AdjustWindowRectEx(&size, GetWindowLongW(m_window, GWL_STYLE), FALSE, 0);
     }
-    DwmSetWindowAttribute(m_window, 20, &dark, sizeof(dark));
-    DwmSetWindowAttribute(m_window, 35, &back, sizeof(back));
-    DwmSetWindowAttribute(m_window, 36, &text, sizeof(text));
+    GetWindowRect(m_window, &window);
+    SetWindowPos(m_window, nullptr, window.left, window.top, size.right - size.left, size.bottom - size.top, SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 UINT32& CSettingsWindow::GetColor(int index)
@@ -126,6 +133,7 @@ void CSettingsWindow::Draw()
         return;
     }
 
+    static const IconId icons[SETTINGS_PAGE_COUNT] = { ICON_EYE, ICON_PALETTE, ICON_FILTER, ICON_EDIT, ICON_LINK };
     const Theme& theme = m_settings.GetTheme();
     D2D1_SIZE_F size = m_canvas.GetSize();
 
@@ -136,16 +144,16 @@ void CSettingsWindow::Draw()
     for (int i = 0; i < SETTINGS_PAGE_COUNT; ++i)
     {
         D2D1_RECT_F row = D2D1::RectF(6.0f, 10.0f + i * 32.0f, MENU_WIDTH - 6.0f, 40.0f + i * 32.0f);
-        float corner = std::min(theme.corner, 6.0f);
-        if (i == m_page)
+        UINT32 color = m_ui.RowFace(D2D1::RectF(row.left - 4.0f, row.top, row.right + 4.0f, row.bottom), i == m_page, m_ui.IsHot(row));
+        if (color != theme.text)
         {
-            m_canvas.FillRound(row, corner, theme.selectBack);
+            m_ui.Icon(icons[i], row.left + 8.0f, row.top + 7.0f, color);
         }
-        else if (m_ui.IsHot(row))
+        else
         {
-            m_canvas.FillRound(row, corner, theme.hoverBack);
+            m_ui.ColorIcon(icons[i], row.left + 8.0f, row.top + 7.0f);
         }
-        m_canvas.DrawText(PAGE_NAMES[i], D2D1::RectF(row.left + 12.0f, row.top, row.right, row.bottom), FONT_UI, 13.0f, TEXT_LEFT, theme.text);
+        m_canvas.DrawText(PAGE_NAMES[i], D2D1::RectF(row.left + 32.0f, row.top, row.right, row.bottom), FONT_UI, 13.0f, TEXT_LEFT, color);
         m_ui.AddHit(row, CMD_SET_PAGE, i, true, std::wstring());
     }
 
@@ -172,6 +180,7 @@ void CSettingsWindow::Draw()
     float bottom = size.height - 16.0f;
     m_ui.TextButton(D2D1::RectF(size.width - 200.0f, bottom - 30.0f, size.width - 112.0f, bottom), L"확인", CMD_SET_OK, 0, true, true);
     m_ui.TextButton(D2D1::RectF(size.width - 104.0f, bottom - 30.0f, size.width - 16.0f, bottom), L"취소", CMD_SET_CANCEL, 0);
+    m_frame.Draw(L"설정");
     if (!m_canvas.End())
     {
         InvalidateRect(m_window, nullptr, FALSE);
@@ -234,7 +243,26 @@ void CSettingsWindow::DrawThemeCard(const D2D1_RECT_F& rect, int index)
         width = 2.0f;
     }
     m_canvas.FillRect(rect, shown.background);
-    m_ui.FillBar(D2D1::RectF(rect.left, rect.top, rect.right, rect.top + 8.0f), shown.toolShade, shown.toolBack);
+
+    // 그 테마의 제목 줄과 창 단추를 작게 보여 준다
+    m_canvas.FillRect(D2D1::RectF(rect.left, rect.top, rect.right, rect.top + 9.0f), shown.caption);
+    if (shown.captionStyle == CAPTION_MAC || shown.captionStyle == CAPTION_AQUA)
+    {
+        m_canvas.FillCircle(rect.left + 7.0f, rect.top + 4.5f, 2.2f, 0xFF5F57, 1.0f);
+        m_canvas.FillCircle(rect.left + 14.0f, rect.top + 4.5f, 2.2f, 0xFEBC2E, 1.0f);
+        m_canvas.FillCircle(rect.left + 21.0f, rect.top + 4.5f, 2.2f, 0x28C840, 1.0f);
+    }
+    else
+    {
+        UINT32 close = shown.captionText;
+        if (shown.captionStyle == CAPTION_LUNA || shown.captionStyle == CAPTION_AERO)
+        {
+            close = 0xD9482B;
+        }
+        m_canvas.FillRect(D2D1::RectF(rect.right - 8.0f, rect.top + 2.5f, rect.right - 4.0f, rect.top + 6.5f), close);
+        m_canvas.FillRect(D2D1::RectF(rect.right - 15.0f, rect.top + 2.5f, rect.right - 11.0f, rect.top + 6.5f), shown.captionText);
+        m_canvas.FillRect(D2D1::RectF(rect.right - 22.0f, rect.top + 5.5f, rect.right - 18.0f, rect.top + 6.5f), shown.captionText);
+    }
     m_canvas.FillRect(D2D1::RectF(rect.left, rect.bottom - 5.0f, rect.right, rect.bottom), shown.statusBack);
     m_canvas.FillRect(D2D1::RectF(rect.left, rect.top + 13.0f, rect.right, rect.top + 20.0f), shown.lineColor[DIFF_COLOR_ADDED]);
     m_canvas.FillRect(D2D1::RectF(rect.left + 8.0f, rect.top + 15.0f, rect.left + 34.0f, rect.top + 18.0f), shown.keyword);
@@ -253,7 +281,9 @@ void CSettingsWindow::DrawViewPage(float x, float y)
     DrawStyleCard(D2D1::RectF(x, y + 30.0f, x + 170.0f, y + 116.0f), STYLE_NORMAL, L"일반");
     DrawStyleCard(D2D1::RectF(x + 182.0f, y + 30.0f, x + 352.0f, y + 116.0f), STYLE_RIBBON, L"연결 띠");
     m_ui.CheckBox(x + 376.0f, y + 34.0f, L"코드 축소 보기", m_settings.codeMap, CMD_SET_CODE_MAP, 0);
-    m_ui.CheckBox(x + 376.0f, y + 64.0f, L"왼쪽이 최신본", m_settings.newLeft, CMD_SET_NEW_LEFT, 0);
+    m_ui.CheckBox(x + 376.0f, y + 60.0f, L"테마에 맞는 창 틀", m_settings.themeFrame, CMD_SET_FRAME, 0);
+    m_ui.Label(L"merge 방향", x + 376.0f, y + 91.0f, theme.text, 13.0f);
+    m_ui.Combo(D2D1::RectF(x + 446.0f, y + 90.0f, x + 562.0f, y + 114.0f), GetMergeWay(m_settings.newLeft), CMD_SET_NEW_LEFT, 0, std::wstring());
 
     m_ui.Label(L"테마", x, y + 136.0f, theme.text, 14.0f);
     for (int i = 0; i < static_cast<int>(m_settings.themes.size()); ++i)
@@ -379,11 +409,15 @@ void CSettingsWindow::DrawLinkPage(float x, float y)
 
 int CSettingsWindow::ShowMenu(HMENU menu, const D2D1_RECT_F& rect)
 {
-    float scale = m_canvas.GetScale();
-    POINT point = { static_cast<LONG>(rect.left * scale), static_cast<LONG>((rect.bottom + 2.0f) * scale) };
+    MenuPlace place;
+    POINT top = m_canvas.ToPixel(rect.left, rect.top - 2.0f);
 
-    ClientToScreen(m_window, &point);
-    int choice = TrackPopupMenu(menu, TPM_RETURNCMD, point.x, point.y, 0, m_window, nullptr);
+    place.point = m_canvas.ToPixel(rect.left, rect.bottom + 2.0f);
+    place.width = static_cast<int>((rect.right - rect.left) * m_canvas.GetScale());
+    ClientToScreen(m_window, &place.point);
+    ClientToScreen(m_window, &top);
+    place.above = top.y;
+    int choice = ShowThemeMenu(m_window, m_settings, menu, place);
     DestroyMenu(menu);
     return choice;
 }
@@ -681,10 +715,24 @@ void CSettingsWindow::OnCommand(int command, int value, const D2D1_RECT_F& rect)
         m_settings.codeMap = !m_settings.codeMap;
         Preview();
         break;
-    case CMD_SET_NEW_LEFT:
-        m_settings.newLeft = !m_settings.newLeft;
+    case CMD_SET_FRAME:
+        m_settings.themeFrame = !m_settings.themeFrame;
         Preview();
         break;
+    case CMD_SET_NEW_LEFT:
+    {
+        HMENU menu = CreatePopupMenu();
+        AppendMenuW(menu, MF_STRING, 1, GetMergeWay(true));
+        AppendMenuW(menu, MF_STRING, 2, GetMergeWay(false));
+        CheckMenuItem(menu, 2 - static_cast<int>(m_settings.newLeft), MF_BYCOMMAND | MF_CHECKED);
+        int way = ShowMenu(menu, rect);
+        if (way != 0)
+        {
+            m_settings.newLeft = way == 1;
+            Preview();
+        }
+        break;
+    }
     case CMD_SET_MOTION:
     {
         HMENU menu = CreatePopupMenu();
@@ -772,6 +820,7 @@ LRESULT CALLBACK CSettingsWindow::WindowProc(HWND window, UINT message, WPARAM w
     {
         self = static_cast<CSettingsWindow*>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams);
         self->m_window = window;
+        self->m_frame.Attach(window);
         SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
     }
     if (self == nullptr)
@@ -779,13 +828,23 @@ LRESULT CALLBACK CSettingsWindow::WindowProc(HWND window, UINT message, WPARAM w
         return DefWindowProcW(window, message, wp, lp);
     }
 
-    float x = GET_X_LPARAM(lp) / self->m_canvas.GetScale();
-    float y = GET_Y_LPARAM(lp) / self->m_canvas.GetScale();
+    D2D1_POINT_2F mouse = self->m_canvas.FromPixel(GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
+    float x = mouse.x;
+    float y = mouse.y;
+    LRESULT frame = 0;
+    if (self->m_frame.OnMessage(message, wp, lp, frame))
+    {
+        return frame;
+    }
     switch (message)
     {
     case WM_CREATE:
         self->m_canvas.Create(window);
         self->ApplyCaption();
+        return 0;
+
+    case WM_SIZE:
+        self->m_canvas.Resize();
         return 0;
 
     case WM_ERASEBKGND:

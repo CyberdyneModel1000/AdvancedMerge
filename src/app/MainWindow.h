@@ -17,6 +17,8 @@
 #include "FolderPage.h"
 #include "GitPage.h"
 #include "MergePage.h"
+#include "StatusPanel.h"
+#include "WindowFrame.h"
 #include "../view/Logo.h"
 
 #include <memory>
@@ -71,6 +73,7 @@ public:
     int ShowMenu(HMENU menu) override;
     int ShowMenuBelow(HMENU menu, const D2D1_RECT_F& rect) override;
     void ShowError(const std::wstring& text) override;
+    bool IsCovered() const override;
 
 private:
     enum EditId
@@ -133,6 +136,7 @@ private:
     void OnMouseDown(float x, float y, int clicks, bool shift);
     void OnMouseMove(float x, float y, bool pressed);
     void OnMouseUp();
+    void OnPanelClick(float x, float y);
     void OnWheel(float x, float y, float notches, bool sideways, bool control);
     void OnKeyDown(WPARAM key);
     bool OnMenuKey(WPARAM key);
@@ -149,7 +153,7 @@ private:
     void AddMenuItem(HMENU menu, int command, const wchar_t* text) const;
     void ShowViewMenu(const D2D1_RECT_F& rect);
     void ShowRuleMenu(const D2D1_RECT_F& rect);
-    void ShowThemeMenu(const D2D1_RECT_F& rect);
+    void ShowThemeList(const D2D1_RECT_F& rect);
     void ShowZoomMenu(const D2D1_RECT_F& rect);
     void ShowBrowseMenu(int side, const D2D1_RECT_F& rect);
     void ShowTabList(const D2D1_RECT_F& rect);
@@ -167,6 +171,13 @@ private:
     void DrawStatus();
     void DrawEmpty();
     void DrawBusyWave();
+    void DrawCardShadow(const D2D1_RECT_F& rect);
+    void DrawCardEdge(const D2D1_RECT_F& rect);
+    void DrawPanelTitle(const D2D1_RECT_F& rect, IconId icon, const std::wstring& text, int closeCommand);
+    UINT32 DrawTabFace(const D2D1_RECT_F& rect, bool active, bool hot);
+    void DrawPill();
+    void DrawCoveredEdits();
+    PanelContent GetPanelContent() const;
     void DrawPanelTab(float& x, float top, const std::wstring& text, int command, int value, bool active);
 
     void ApplyTheme();
@@ -198,6 +209,10 @@ private:
     void OpenClipboard();
     void OpenNextFile(int direction);
     void StartFind(bool replace);
+    int ShowMenuBar(int index);
+    void ResetEdits();
+    void UpdateFrame();
+    float GetSearchLeft() const;
     void UpdateFind();
     std::wstring GetEditText(EditId id) const;
 
@@ -212,6 +227,12 @@ private:
     Settings m_settings;
     CCanvas m_canvas;
     CUi m_ui;
+    CWindowFrame m_frame;
+    CStatusPanel m_panel;
+    bool m_pillPending = false;
+
+    // 패널이 없으면 보여야 할 입력 칸인지
+    bool m_editWanted[EDIT_COUNT] = {};
 
     std::vector<std::unique_ptr<CPage>> m_pages;
 
@@ -222,10 +243,19 @@ private:
     int m_lastFolderId = 0;
 
     D2D1_RECT_F m_menuRect = {};
+
+    // 메뉴 글자가 시작하는 자리와 마지막 글자가 끝나는 자리
+    float m_menuLeft[MENU_COUNT] = {};
+    float m_menuEnd = 420.0f;
+
+    // 펼쳐져 있는 메뉴. 없으면 -1
+    int m_openMenu = -1;
     D2D1_RECT_F m_toolRect = {};
     D2D1_RECT_F m_sideRect = {};
     D2D1_RECT_F m_tabRect = {};
     D2D1_RECT_F m_pathRect = {};
+    // 경로 칸, 화면, 상태 표시를 담은 카드
+    D2D1_RECT_F m_cardRect = {};
     D2D1_RECT_F m_pageRect = {};
     D2D1_RECT_F m_docRect = {};
     D2D1_RECT_F m_bottomRect = {};

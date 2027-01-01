@@ -17,6 +17,11 @@ enum CommandId
     CMD_SAVE_AS_LEFT,
     CMD_SAVE_AS_RIGHT,
     CMD_REPORT,
+
+    // 지금 보는 파일이나 저장소가 있는 폴더를 탐색기로 연다
+    CMD_REVEAL,
+    CMD_REVEAL_LEFT,
+    CMD_REVEAL_RIGHT,
     CMD_CLOSE_TAB,
     CMD_CLOSE_OTHERS,
     CMD_EXIT,
@@ -80,6 +85,13 @@ enum CommandId
     CMD_SETTINGS,
     CMD_ABOUT,
     CMD_CRASH_FOLDER,
+    CMD_STATUS_PANEL,
+    CMD_TOGGLE_NEW_LEFT,
+    CMD_TOGGLE_AUTO_RELOAD,
+    CMD_TOGGLE_MERGE_LOG,
+    CMD_TOGGLE_BACKUP,
+    CMD_TOGGLE_MOTION,
+    CMD_TOGGLE_RIBBON,
 
     // 화면 부품
     CMD_MENU,
@@ -98,6 +110,11 @@ enum CommandId
     CMD_BOTTOM_ITEM,
     CMD_FIND_OPTION,
     CMD_RECENT,
+
+    // 상태 패널
+    CMD_PANEL_BACK,
+    CMD_PANEL_FOLDER,
+    CMD_PANEL_GIT,
 
     // 폴더 화면
     CMD_FILTER_ALL,
@@ -209,6 +226,7 @@ enum CommandId
     CMD_SET_AUTO_RELOAD,
     CMD_SET_MERGE_LOG,
     CMD_SET_MERGE_LOG_CLEAR,
+    CMD_SET_FRAME,
     CMD_SET_COLOR_EXPORT,
     CMD_SET_COLOR_IMPORT,
     CMD_SET_OK,

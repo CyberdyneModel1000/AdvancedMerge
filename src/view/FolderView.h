@@ -4,6 +4,7 @@
 #pragma once
 
 #include "Canvas.h"
+#include "Ui.h"
 #include "../app/Settings.h"
 #include "../core/FolderCompare.h"
 
@@ -21,7 +22,7 @@ enum FolderFilter
 class CFolderView
 {
 public:
-    CFolderView(CCanvas& canvas, const Settings& settings);
+    CFolderView(CCanvas& canvas, CUi& ui, const Settings& settings);
 
     void SetRect(const D2D1_RECT_F& rect);
     void SetEntries(const std::vector<FolderEntry>& entries);
@@ -69,6 +70,7 @@ private:
     UINT32 GetStateColor(FolderState state, bool line) const;
 
     CCanvas& m_canvas;
+    CUi& m_ui;
     const Settings& m_settings;
     D2D1_RECT_F m_rect = {};
 

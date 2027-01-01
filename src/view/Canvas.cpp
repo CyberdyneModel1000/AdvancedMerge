@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 // 가로로 자르지 않는 배치를 만들 때 쓰는 충분히 큰 폭
 static const float WIDE = 100000.0f;
@@ -70,6 +71,24 @@ void CCanvas::ChooseFonts()
             break;
         }
     }
+}
+
+void CCanvas::SetTitleFont(const std::wstring& name, bool isBold)
+{
+    ComRef<IDWriteFontCollection> fonts;
+
+    if (m_titleFont == name && m_titleBold == isBold)
+    {
+        return;
+    }
+    m_titleFont.clear();
+    m_titleBold = isBold;
+    if (!name.empty() && SUCCEEDED(m_write->GetSystemFontCollection(fonts.Put(), FALSE)) && HasFont(fonts.Get(), name.c_str()))
+    {
+        m_titleFont = name;
+    }
+    m_formats.clear();
+    m_texts.clear();
 }
 
 void CCanvas::SetCodeFont(const std::wstring& name)
@@ -149,7 +168,7 @@ bool CCanvas::Begin()
     }
 
     m_target->BeginDraw();
-    m_target->SetTransform(D2D1::Matrix3x2F::Identity());
+    PopMove();
     return true;
 }
 
@@ -409,6 +428,171 @@ void CCanvas::FrameShape(ID2D1Geometry* shape, float from, float to, UINT32 left
     m_target->DrawGeometry(shape, brush, line);
 }
 
+// 숫자 하나를 읽고 다음 자리로 옮긴다
+static float ReadNumber(const char*& text)
+{
+    char* end = nullptr;
+    float value = strtof(text, &end);
+
+    text = end;
+    return value;
+}
+
+// 원을 네 개의 굽은 선으로 잇는다
+static void AddCircle(ID2D1GeometrySink* sink, float x, float y, float radius)
+{
+    const float HANDLE = 0.5523f;
+    float k = radius * HANDLE;
+
+    sink->BeginFigure(D2D1::Point2F(x + radius, y), D2D1_FIGURE_BEGIN_FILLED);
+    sink->AddBezier(D2D1::BezierSegment(D2D1::Point2F(x + radius, y + k), D2D1::Point2F(x + k, y + radius), D2D1::Point2F(x, y + radius)));
+    sink->AddBezier(D2D1::BezierSegment(D2D1::Point2F(x - k, y + radius), D2D1::Point2F(x - radius, y + k), D2D1::Point2F(x - radius, y)));
+    sink->AddBezier(D2D1::BezierSegment(D2D1::Point2F(x - radius, y - k), D2D1::Point2F(x - k, y - radius), D2D1::Point2F(x, y - radius)));
+    sink->AddBezier(D2D1::BezierSegment(D2D1::Point2F(x + k, y - radius), D2D1::Point2F(x + radius, y - k), D2D1::Point2F(x + radius, y)));
+    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+}
+
+// 네모의 한 모퉁이를 굽은 선으로 돈다. (cornerX, cornerY) 는 깎이기 전의 꼭짓점이다.
+static void AddTurn(ID2D1GeometrySink* sink, float fromX, float fromY, float cornerX, float cornerY, float toX, float toY)
+{
+    const float HANDLE = 0.5523f;
+
+    sink->AddBezier(D2D1::BezierSegment(
+        D2D1::Point2F(fromX + (cornerX - fromX) * HANDLE, fromY + (cornerY - fromY) * HANDLE),
+        D2D1::Point2F(toX + (cornerX - toX) * HANDLE, toY + (cornerY - toY) * HANDLE),
+        D2D1::Point2F(toX, toY)));
+}
+
+static void AddBox(ID2D1GeometrySink* sink, float left, float top, float width, float height, float corner)
+{
+    float right = left + width;
+    float bottom = top + height;
+
+    sink->BeginFigure(D2D1::Point2F(left + corner, top), D2D1_FIGURE_BEGIN_FILLED);
+    sink->AddLine(D2D1::Point2F(right - corner, top));
+    AddTurn(sink, right - corner, top, right, top, right, top + corner);
+    sink->AddLine(D2D1::Point2F(right, bottom - corner));
+    AddTurn(sink, right, bottom - corner, right, bottom, right - corner, bottom);
+    sink->AddLine(D2D1::Point2F(left + corner, bottom));
+    AddTurn(sink, left + corner, bottom, left, bottom, left, bottom - corner);
+    sink->AddLine(D2D1::Point2F(left, top + corner));
+    AddTurn(sink, left, top + corner, left, top, left + corner, top);
+    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+}
+
+ComRef<ID2D1PathGeometry> CCanvas::CreateIconPath(const char* text)
+{
+    ComRef<ID2D1PathGeometry> path;
+    ComRef<ID2D1PathGeometry> empty;
+    ComRef<ID2D1GeometrySink> sink;
+    bool isOpen = false;
+
+    if (FAILED(m_factory->CreatePathGeometry(path.Put())) || FAILED(path->Open(sink.Put())))
+    {
+        return empty;
+    }
+    sink->SetFillMode(D2D1_FILL_MODE_WINDING);
+    while (*text != '\0')
+    {
+        char command = *text;
+        ++text;
+        if (command == ' ')
+        {
+            continue;
+        }
+
+        // 새 도형을 시작하기 전에 긋던 선을 끝낸다
+        if (isOpen && (command == 'M' || command == 'O' || command == 'R'))
+        {
+            sink->EndFigure(D2D1_FIGURE_END_OPEN);
+            isOpen = false;
+        }
+        if (command == 'Z')
+        {
+            sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+            isOpen = false;
+            continue;
+        }
+
+        float x = ReadNumber(text);
+        float y = ReadNumber(text);
+        if (command == 'M')
+        {
+            sink->BeginFigure(D2D1::Point2F(x, y), D2D1_FIGURE_BEGIN_FILLED);
+            isOpen = true;
+        }
+        else if (command == 'L')
+        {
+            sink->AddLine(D2D1::Point2F(x, y));
+        }
+        else if (command == 'C')
+        {
+            float x2 = ReadNumber(text);
+            float y2 = ReadNumber(text);
+            float x3 = ReadNumber(text);
+            float y3 = ReadNumber(text);
+            sink->AddBezier(D2D1::BezierSegment(D2D1::Point2F(x, y), D2D1::Point2F(x2, y2), D2D1::Point2F(x3, y3)));
+        }
+        else if (command == 'O')
+        {
+            AddCircle(sink.Get(), x, y, ReadNumber(text));
+        }
+        else
+        {
+            float width = ReadNumber(text);
+            float height = ReadNumber(text);
+            AddBox(sink.Get(), x, y, width, height, ReadNumber(text));
+        }
+    }
+    if (isOpen)
+    {
+        sink->EndFigure(D2D1_FIGURE_END_OPEN);
+    }
+    if (FAILED(sink->Close()))
+    {
+        return empty;
+    }
+    return path;
+}
+
+void CCanvas::FillIcon(ID2D1Geometry* path, float x, float y, UINT32 color, float alpha)
+{
+    ID2D1SolidColorBrush* brush = GetBrush(color);
+    D2D1_MATRIX_3X2_F before = {};
+
+    m_target->GetTransform(&before);
+    m_target->SetTransform(D2D1::Matrix3x2F::Translation(x, y) * before);
+    brush->SetOpacity(alpha);
+    m_target->FillGeometry(path, brush);
+    brush->SetOpacity(1.0f);
+    m_target->SetTransform(before);
+}
+
+void CCanvas::ShadeIcon(ID2D1Geometry* path, float x, float y, UINT32 left, UINT32 right)
+{
+    const float ICON_SIZE = 16.0f;
+    D2D1_MATRIX_3X2_F before = {};
+
+    m_target->GetTransform(&before);
+    m_target->SetTransform(D2D1::Matrix3x2F::Translation(x, y) * before);
+    FillShape(path, 0.0f, ICON_SIZE, left, right, 1.0f);
+    m_target->SetTransform(before);
+}
+
+void CCanvas::StrokeIcon(ID2D1Geometry* path, float x, float y, UINT32 color, float width)
+{
+    D2D1_MATRIX_3X2_F before = {};
+
+    if (m_iconStroke.Get() == nullptr)
+    {
+        m_factory->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND), nullptr, 0, m_iconStroke.Put());
+    }
+    m_target->GetTransform(&before);
+    m_target->SetTransform(D2D1::Matrix3x2F::Translation(x, y) * before);
+    m_target->DrawGeometry(path, GetBrush(color), width, m_iconStroke.Get());
+    m_target->SetTransform(before);
+}
+
 void CCanvas::DrawLine(float x0, float y0, float x1, float y1, UINT32 color, float width)
 {
     m_target->DrawLine(D2D1::Point2F(x0, y0), D2D1::Point2F(x1, y1), GetBrush(color), width);
@@ -447,6 +631,22 @@ void CCanvas::DrawArrow(float x, float y, int direction, UINT32 color)
     DrawLine(x - 5.0f * d, y, x + 5.0f * d, y, color, 1.6f);
     DrawLine(x + 1.0f * d, y - 4.0f, x + 5.0f * d, y, color, 1.6f);
     DrawLine(x + 1.0f * d, y + 4.0f, x + 5.0f * d, y, color, 1.6f);
+}
+
+void CCanvas::DrawPlay(float x, float y, int direction, UINT32 color)
+{
+    const char* shape = "M-3.5 -5L-3.5 5L5 0Z";
+    ComRef<ID2D1PathGeometry> path;
+
+    if (direction < 0)
+    {
+        shape = "M3.5 -5L3.5 5L-5 0Z";
+    }
+    path = CreateIconPath(shape);
+    if (path.Get() != nullptr)
+    {
+        FillIcon(path.Get(), x, y, color, 1.0f);
+    }
 }
 
 void CCanvas::FillHatch(const D2D1_RECT_F& rect, UINT32 color)
@@ -502,11 +702,23 @@ IDWriteTextFormat* CCanvas::GetFormat(FontKind font, float size, float lineHeigh
     {
         return format.Get();
     }
+    DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_NORMAL;
     if (font == FONT_CODE)
     {
         name = &m_codeFont;
     }
-    if (FAILED(m_write->CreateTextFormat(name->c_str(), nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, L"ko-kr", format.Put())))
+    if (font == FONT_TITLE)
+    {
+        if (!m_titleFont.empty())
+        {
+            name = &m_titleFont;
+        }
+        if (m_titleBold)
+        {
+            weight = DWRITE_FONT_WEIGHT_BOLD;
+        }
+    }
+    if (FAILED(m_write->CreateTextFormat(name->c_str(), nullptr, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, L"ko-kr", format.Put())))
     {
         return nullptr;
     }
@@ -681,12 +893,12 @@ void CCanvas::PopRoundClip()
 
 void CCanvas::PushMove(float moveX, float moveY, float scaleX, float scaleY, float x, float y)
 {
-    m_target->SetTransform(D2D1::Matrix3x2F::Scale(scaleX, scaleY, D2D1::Point2F(x, y)) * D2D1::Matrix3x2F::Translation(moveX, moveY));
+    m_target->SetTransform(D2D1::Matrix3x2F::Scale(scaleX, scaleY, D2D1::Point2F(x, y)) * D2D1::Matrix3x2F::Translation(moveX + m_frame.left, moveY + m_frame.top));
 }
 
 void CCanvas::PopMove()
 {
-    m_target->SetTransform(D2D1::Matrix3x2F::Identity());
+    m_target->SetTransform(D2D1::Matrix3x2F::Translation(m_frame.left, m_frame.top));
 }
 
 void CCanvas::RequestFrame()
@@ -709,5 +921,89 @@ D2D1_SIZE_F CCanvas::GetSize() const
     RECT rect = {};
 
     GetClientRect(m_window, &rect);
-    return D2D1::SizeF(rect.right / m_scale, rect.bottom / m_scale);
+    return D2D1::SizeF(std::max(0.0f, rect.right / m_scale - m_frame.left - m_frame.right), std::max(0.0f, rect.bottom / m_scale - m_frame.top - m_frame.bottom));
+}
+
+void CCanvas::SetFrame(float left, float top, float right, float bottom)
+{
+    m_frame = D2D1::RectF(left, top, right, bottom);
+}
+
+const D2D1_RECT_F& CCanvas::GetFrame() const
+{
+    return m_frame;
+}
+
+D2D1_POINT_2F CCanvas::FromPixel(int x, int y) const
+{
+    return D2D1::Point2F(x / m_scale - m_frame.left, y / m_scale - m_frame.top);
+}
+
+POINT CCanvas::ToPixel(float x, float y) const
+{
+    POINT point = { static_cast<LONG>((x + m_frame.left) * m_scale), static_cast<LONG>((y + m_frame.top) * m_scale) };
+
+    return point;
+}
+
+RECT CCanvas::ToPixels(const D2D1_RECT_F& rect) const
+{
+    POINT first = ToPixel(rect.left, rect.top);
+    RECT result = { first.x, first.y, 0, 0 };
+
+    // 폭은 따로 계산한다. 자리에 따라 한 픽셀씩 늘었다 줄었다 하지 않게 하기 위해서다.
+    result.right = result.left + static_cast<LONG>((rect.right - rect.left) * m_scale);
+    result.bottom = result.top + static_cast<LONG>((rect.bottom - rect.top) * m_scale);
+    return result;
+}
+
+void CCanvas::PushShapeClip(ID2D1Geometry* shape)
+{
+    m_target->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), shape), nullptr);
+}
+
+void CCanvas::PushFade(float alpha)
+{
+    m_target->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), alpha), nullptr);
+}
+
+void CCanvas::PopLayer()
+{
+    m_target->PopLayer();
+}
+
+void CCanvas::CoverCorners(const D2D1_RECT_F& rect, float corner, UINT32 color)
+{
+    // 모서리마다 네모의 꼭짓점과, 거기서 뻗는 방향
+    const struct
+    {
+        float x;
+        float y;
+        float dirX;
+        float dirY;
+    } corners[] =
+    {
+        { rect.left, rect.top, 1.0f, 1.0f },
+        { rect.right, rect.top, -1.0f, 1.0f },
+        { rect.left, rect.bottom, 1.0f, -1.0f },
+        { rect.right, rect.bottom, -1.0f, -1.0f }
+    };
+    ComRef<ID2D1PathGeometry> path;
+    ComRef<ID2D1GeometrySink> sink;
+
+    if (corner <= 0.0f || FAILED(m_factory->CreatePathGeometry(path.Put())) || FAILED(path->Open(sink.Put())))
+    {
+        return;
+    }
+    for (const auto& item : corners)
+    {
+        sink->BeginFigure(D2D1::Point2F(item.x, item.y), D2D1_FIGURE_BEGIN_FILLED);
+        sink->AddLine(D2D1::Point2F(item.x + corner * item.dirX, item.y));
+        AddTurn(sink.Get(), item.x + corner * item.dirX, item.y, item.x, item.y, item.x, item.y + corner * item.dirY);
+        sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+    }
+    if (SUCCEEDED(sink->Close()))
+    {
+        m_target->FillGeometry(path.Get(), GetBrush(color));
+    }
 }

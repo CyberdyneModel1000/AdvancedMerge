@@ -48,6 +48,9 @@ public:
     // 부품 바로 아래에 메뉴를 띄운다
     virtual int ShowMenuBelow(HMENU menu, const D2D1_RECT_F& rect) = 0;
     virtual void ShowError(const std::wstring& text) = 0;
+
+    // 상태 패널이 화면을 덮고 있는지. 그동안은 입력 칸 같은 진짜 창을 숨겨야 한다.
+    virtual bool IsCovered() const = 0;
 };
 
 class CPage
@@ -73,6 +76,12 @@ public:
     virtual bool GetPaths(std::wstring&, std::wstring&) const
     {
         return false;
+    }
+
+    // 두 경로로 나타낼 수 없는 화면이 대표로 여는 폴더. 비어 있으면 왼쪽 파일이 있는 곳이다.
+    virtual std::wstring GetFolder() const
+    {
+        return std::wstring();
     }
 
     // 도구 모음에서 이 화면에만 있는 단추를 그린다
@@ -229,6 +238,9 @@ bool IsFolderPath(const std::wstring& path);
 std::wstring AskOpenFile(HWND owner, const wchar_t* title);
 std::wstring AskSaveFile(HWND owner, const std::wstring& initial, const wchar_t* filter);
 std::wstring AskFolder(HWND owner, const wchar_t* title);
+
+// 탐색기로 연다. 파일이면 그 파일을 고른 채로, 없는 경로면 남아 있는 가장 가까운 폴더를 연다.
+void RevealPath(HWND owner, const std::wstring& path);
 
 void SetClipboardText(HWND owner, const std::wstring& text);
 
